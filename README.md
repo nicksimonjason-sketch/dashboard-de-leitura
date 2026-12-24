@@ -1,6 +1,12 @@
-# Dashboard de Leitura 1.2 (Android)
+# Dashboard de Leitura 1.3 (Android)
 
 30 minutos de leitura por dia, em 3 sessões de 10. Java puro, sem dependências. Android 7.0+.
+
+## Novidades da 1.3
+- Lembrete diário no horário escolhido, só se a meta do dia não foi cumprida.
+- Anotações por livro, com a página, direto do leitor.
+- Toque numa palavra do texto para ver o significado (Wikcionário). Em PDF não funciona: a página é imagem.
+- Backup em arquivo (aba Notas).
 
 ## Novidades da 1.2
 - PDFs em domínio público do Internet Archive: busca, download com aviso de tamanho e leitura no app.

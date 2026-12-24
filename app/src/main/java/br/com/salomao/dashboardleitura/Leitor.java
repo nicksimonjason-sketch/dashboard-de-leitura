@@ -1,9 +1,13 @@
 package br.com.salomao.dashboardleitura;
 
+import android.app.AlertDialog;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.pdf.PdfRenderer;
 import android.os.ParcelFileDescriptor;
+import android.view.GestureDetector;
+import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.*;
 import java.io.*;
@@ -136,6 +140,11 @@ final class Leitor {
     void abrirDaBusca(String titulo, String autor, String nome) { registrarNaFila(titulo, autor, nome); abrir(titulo, nome); }
 
     void abrir(String titulo, String nome) {
+        if (!arquivo(m, nome).exists()) {
+            if (nome.startsWith("meu_")) m.escolherPdf(nome, titulo);
+            else Toast.makeText(m, "O arquivo deste livro não está neste celular. Baixe de novo na aba Online: a página fica guardada.", Toast.LENGTH_LONG).show();
+            return;
+        }
         fecharPdf(); zoom = 1f;
         try {
             if (ehPdf(nome)) {
@@ -225,8 +234,21 @@ final class Leitor {
         corpo = m.tv("", m.prefs.getInt("fonte", 18), MainActivity.INK, false);
         corpo.setLineSpacing(0, 1.35f);
         corpo.setTextIsSelectable(true);
+        // toque simples = significado; segurar continua selecionando o texto
+        final TextView alvo = corpo;
+        final GestureDetector toque = new GestureDetector(m, new GestureDetector.SimpleOnGestureListener() {
+            @Override public boolean onSingleTapConfirmed(MotionEvent e) {
+                if (alvo.hasSelection()) return false;
+                String p = Logica.palavraEm(alvo.getText().toString(), alvo.getOffsetForPosition(e.getX(), e.getY()));
+                if (p != null) significado(p);
+                return false;
+            }
+        });
+        corpo.setOnTouchListener((v, e) -> { toque.onTouchEvent(e); return false; });
         cartao.addView(corpo);
         c.addView(cartao);
+        c.addView(m.tv("Toque numa palavra para ver o significado (usa internet).", 12, MainActivity.MUTED, false));
+        m.addSpace(c, 8);
         }
 
         LinearLayout navegar = new LinearLayout(m);
@@ -237,10 +259,39 @@ final class Leitor {
         navegar.addView(depois, new LinearLayout.LayoutParams(0, -2, 1));
         c.addView(navegar);
         m.addSpace(c, 8);
+        Button anotar = m.ghost("📝 Anotar nesta página");
+        anotar.setOnClickListener(v -> anotar(""));
+        c.addView(anotar);
+        m.addSpace(c, 8);
         Button fim = m.btn("✓ Encerrar e registrar sessão", MainActivity.GOLD);
         fim.setOnClickListener(v -> m.encerrarSessao("Livros"));
         c.addView(fim);
         mostrarPagina();
+    }
+
+    private void significado(String palavra) {
+        LinearLayout caixa = new LinearLayout(m);
+        caixa.setOrientation(LinearLayout.VERTICAL);
+        caixa.setPadding(m.dp(20), m.dp(10), m.dp(20), m.dp(10));
+        ScrollView rola = new ScrollView(m);
+        rola.setBackgroundColor(MainActivity.CARD);
+        rola.addView(caixa);
+        new AlertDialog.Builder(m).setTitle(palavra).setView(rola)
+            .setPositiveButton("Fechar", null)
+            .setNeutralButton("Anotar", (d, w) -> anotar(palavra + ": ")).show();
+        m.lookupWord(palavra, caixa);
+    }
+
+    private void anotar(String inicio) {
+        final int onde = pagina + 1; final String livro = titulo;
+        EditText texto = m.input("O que ficou desta página?");
+        texto.setMinLines(4); texto.setGravity(Gravity.TOP);
+        texto.setText(inicio); texto.setSelection(inicio.length());
+        new AlertDialog.Builder(m).setTitle("Anotação • página " + onde).setView(texto)
+            .setPositiveButton("Salvar", (d, w) -> {
+                if (m.salvarAnotacao(livro, onde, texto.getText().toString()))
+                    Toast.makeText(m, "Anotação salva na aba Notas", Toast.LENGTH_SHORT).show();
+            }).setNegativeButton("Cancelar", null).show();
     }
 
     private void fonte(int d) {

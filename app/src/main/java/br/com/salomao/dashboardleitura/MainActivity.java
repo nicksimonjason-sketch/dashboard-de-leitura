@@ -48,6 +48,7 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         prefs=getSharedPreferences("dashboard_leitura",MODE_PRIVATE);
         seed();
+        LembreteReceiver.agendar(this);
         carregarCronometro();
         buildShell();
         show("Hoje");
@@ -138,7 +139,7 @@ public class MainActivity extends Activity {
         for(String line:s.split("\n")){String[] p=line.split("\\|",-1);if(p.length>=3)out.add(p);}
         return out;
     }
-    int minutesOn(String day){int m=0;for(String[] s:sessions())if(s[0].equals(day))m+=parseInt(s[1]);return m;}
+    int minutesOn(String day){return Logica.minutosNoDia(prefs.getString("sessions",""),day);}
     int parseInt(String s){try{return Integer.parseInt(s.trim());}catch(Exception e){return 0;}}
     void register(int minutes,int pages,String book){
         if(minutes<=0)return;
@@ -204,6 +205,7 @@ public class MainActivity extends Activity {
         save.setOnClickListener(v->{register(parseInt(mins.getText().toString()),parseInt(pages.getText().toString()),currentBook());show("Hoje");});
         m.addView(save);content.addView(m);
 
+        cartaoLembrete();
         LinearLayout semana=card();
         semana.addView(tv("Últimos 7 dias",18,INK,true));
         Calendar dia=Calendar.getInstance();dia.add(Calendar.DAY_OF_YEAR,-6);
@@ -230,6 +232,33 @@ public class MainActivity extends Activity {
         h.addView(tv("Sequência atual: "+streak+" dia(s) com leitura",14,TEAL,true));
         content.addView(h);
         if(timerRunning)startTick();
+    }
+    void cartaoLembrete(){
+        int hora=prefs.getInt("lembrete",-1);
+        LinearLayout c=card();
+        c.addView(tv("Lembrete diário",18,INK,true));
+        c.addView(tv(hora<0?"Desligado. O aviso só aparece nos dias em que a meta ainda não foi cumprida."
+            :"Todo dia por volta de "+String.format(Locale.US,"%02d:%02d",hora/60,hora%60)+", se a meta ainda não foi cumprida.",14,MUTED,false));
+        android.app.NotificationManager nm=(android.app.NotificationManager)getSystemService(NOTIFICATION_SERVICE);
+        if(hora>=0&&!nm.areNotificationsEnabled())c.addView(tv("As notificações deste app estão bloqueadas no celular. Libere em Configurações › Apps › Dashboard de Leitura › Notificações.",13,ERRO,false));
+        addSpace(c,6);
+        Button b=btn(hora<0?"Escolher horário":"Mudar horário",TEAL);
+        b.setOnClickListener(v->new android.app.TimePickerDialog(this,(p,h,min)->{
+            prefs.edit().putInt("lembrete",h*60+min).apply();LembreteReceiver.agendar(this);
+            if(android.os.Build.VERSION.SDK_INT>=33&&!nm.areNotificationsEnabled())requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},1);
+            show("Hoje");
+        },hora<0?20:hora/60,hora<0?0:hora%60,true).show());
+        c.addView(b);
+        if(hora>=0){
+            Button d=ghost("Desligar lembrete");addSpace(c,6);
+            d.setOnClickListener(v->{prefs.edit().putInt("lembrete",-1).apply();LembreteReceiver.agendar(this);show("Hoje");});
+            c.addView(d);
+        }
+        content.addView(c);
+    }
+    @Override public void onRequestPermissionsResult(int req,String[] p,int[] r){
+        super.onRequestPermissionsResult(req,p,r);
+        if(tab.equals("Hoje")&&!leitor.aberto)show("Hoje");
     }
     long timerElapsed(){return timerBase+(timerRunning?System.currentTimeMillis()-timerStart:0);}
     String fmt(long ms){long s=ms/1000;return String.format(Locale.US,"%02d:%02d",s/60,s%60);}
@@ -300,12 +329,7 @@ public class MainActivity extends Activity {
         meu.addView(tv("PDF do celular",18,INK,true));
         meu.addView(tv("Abra um PDF que você já tem ou baixou de outro site. O app guarda uma cópia e o marcador.",13,MUTED,false));
         botaoPdf=btn("Escolher PDF",TEAL);
-        botaoPdf.setOnClickListener(v->{
-            android.content.Intent i=new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT);
-            i.addCategory(android.content.Intent.CATEGORY_OPENABLE);i.setType("application/pdf");
-            try{startActivityForResult(i,PEGAR_PDF);}
-            catch(android.content.ActivityNotFoundException e){Toast.makeText(this,"Este celular não tem um seletor de arquivos.",Toast.LENGTH_LONG).show();}
-        });
+        botaoPdf.setOnClickListener(v->escolherPdf(null,null));
         meu.addView(botaoPdf);content.addView(meu);
         List<String[]> bs=books();
         for(int i=0;i<bs.size();i++){
@@ -355,18 +379,63 @@ public class MainActivity extends Activity {
         });
         add.addView(save);content.addView(add);
     }
-    static final int PEGAR_PDF=7;
+    void pedirArquivo(android.content.Intent i,int codigo){
+        try{startActivityForResult(i.addCategory(android.content.Intent.CATEGORY_OPENABLE),codigo);}
+        catch(android.content.ActivityNotFoundException e){Toast.makeText(this,"Este celular não tem um seletor de arquivos.",Toast.LENGTH_LONG).show();}
+    }
+    /** nome/titulo: livro da fila cujo PDF precisa ser escolhido de novo; null = livro novo. */
+    void escolherPdf(String nome,String titulo){
+        pdfNome=nome;pdfTitulo=titulo;
+        if(nome!=null)Toast.makeText(this,"O PDF não está neste celular. Escolha o arquivo de novo.",Toast.LENGTH_LONG).show();
+        pedirArquivo(new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).setType("application/pdf"),PEGAR_PDF);
+    }
+    void backup(int req,android.net.Uri uri){
+        try{
+            if(req==SALVAR_BACKUP){
+                Map<String,Object> m=new HashMap<>(prefs.getAll());
+                for(Iterator<String> k=m.keySet().iterator();k.hasNext();)if(k.next().startsWith("t_"))k.remove();
+                try(OutputStream o=getContentResolver().openOutputStream(uri,"wt")){o.write(Backup.escrever("dashboard-leitura",m).getBytes(StandardCharsets.UTF_8));}
+                Toast.makeText(this,"Backup salvo.",Toast.LENGTH_LONG).show();return;
+            }
+            ByteArrayOutputStream out=new ByteArrayOutputStream();
+            try(InputStream in=getContentResolver().openInputStream(uri)){
+                byte[] buf=new byte[8192];int n;
+                while((n=in.read(buf))>0){out.write(buf,0,n);if(out.size()>10485760)throw new IOException("grande demais");}
+            }
+            Map<String,Object> m=Backup.ler("dashboard-leitura",out.toString("UTF-8"));
+            if(!(m.get("books") instanceof String))throw new IllegalArgumentException("sem livros");
+            if(m.get("anotacoes")!=null)Anotacao.ler((String)m.get("anotacoes"));
+            new AlertDialog.Builder(this).setTitle("Restaurar backup?").setMessage("A fila, o histórico e as anotações atuais serão trocados pelos do arquivo.")
+                .setPositiveButton("Restaurar",(d,w)->{restaurar(m);show("Livros");}).setNegativeButton("Cancelar",null).show();
+        }catch(IOException e){Toast.makeText(this,"Não consegui acessar o arquivo.",Toast.LENGTH_LONG).show();}
+        catch(RuntimeException e){Toast.makeText(this,"Este arquivo não é um backup do Dashboard de Leitura.",Toast.LENGTH_LONG).show();}
+    }
+    void restaurar(Map<String,Object> m){
+        SharedPreferences.Editor e=prefs.edit().clear();
+        for(Map.Entry<String,Object> x:m.entrySet()){
+            Object v=x.getValue();
+            if(v instanceof Boolean)e.putBoolean(x.getKey(),(Boolean)v);
+            else if(v instanceof Integer)e.putInt(x.getKey(),(Integer)v);
+            else if(v instanceof Long)e.putLong(x.getKey(),(Long)v);
+            else e.putString(x.getKey(),(String)v);
+        }
+        e.apply();carregarCronometro();LembreteReceiver.agendar(this);
+        Toast.makeText(this,"Backup restaurado.",Toast.LENGTH_LONG).show();
+    }
+    static final int PEGAR_PDF=7,SALVAR_BACKUP=8,ABRIR_BACKUP=9;
+    String pdfNome,pdfTitulo;
     Button botaoPdf;
     @Override protected void onActivityResult(int req,int res,android.content.Intent dados){
         super.onActivityResult(req,res,dados);
-        if(req!=PEGAR_PDF||res!=RESULT_OK||dados==null||dados.getData()==null)return;
+        if(res!=RESULT_OK||dados==null||dados.getData()==null)return;
         final android.net.Uri uri=dados.getData();
+        if(req!=PEGAR_PDF){backup(req,uri);return;}
         String nome="Livro em PDF";
         try(android.database.Cursor c=getContentResolver().query(uri,new String[]{android.provider.OpenableColumns.DISPLAY_NAME},null,null,null)){
             if(c!=null&&c.moveToFirst()&&c.getString(0)!=null)nome=c.getString(0).replaceFirst("(?i)\\.pdf$","");
         }catch(RuntimeException ignored){}
         if(botaoPdf==null||!botaoPdf.isAttachedToWindow())show("Livros");
-        leitor.guardarPdf(nome,"PDF do celular","meu_"+System.currentTimeMillis()+".pdf",0,()->getContentResolver().openInputStream(uri),botaoPdf);
+        leitor.guardarPdf(pdfNome!=null?pdfTitulo:nome,"PDF do celular",pdfNome!=null?pdfNome:"meu_"+System.currentTimeMillis()+".pdf",0,()->getContentResolver().openInputStream(uri),botaoPdf);
     }
     void removerLivro(int idx){
         String[] b=books().get(idx);
@@ -437,7 +506,7 @@ public class MainActivity extends Activity {
             HttpURLConnection c=(HttpURLConnection)new URL(url.replaceFirst("^http:","https:")).openConnection();
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(15000);c.setReadTimeout(30000);
-            c.setRequestProperty("User-Agent","DashboardDeLeitura/1.2 (Android; uso pessoal)");
+            c.setRequestProperty("User-Agent","DashboardDeLeitura/1.3 (Android; uso pessoal)");
             c.setRequestProperty("Accept","application/json,text/plain,*/*");
             int status=c.getResponseCode();
             if(status==200)return c.getInputStream();
@@ -596,21 +665,10 @@ public class MainActivity extends Activity {
         loading(box,"Consultando…");
         new Thread(()->{
             String result=null;
-            try{
-                String json=httpGet("https://api.dictionaryapi.dev/api/v2/entries/pt/"+URLEncoder.encode(word,"UTF-8"));
-                JSONArray arr=new JSONArray(json);
-                StringBuilder sb=new StringBuilder();
-                JSONObject first=arr.getJSONObject(0);
-                JSONArray meanings=first.optJSONArray("meanings");
-                if(meanings!=null)for(int i=0;i<meanings.length();i++){
-                    JSONObject m=meanings.getJSONObject(i);
-                    sb.append("• ").append(m.optString("partOfSpeech","")).append(": ");
-                    JSONArray defs=m.optJSONArray("definitions");
-                    if(defs!=null&&defs.length()>0)sb.append(defs.getJSONObject(0).optString("definition",""));
-                    sb.append("\n");
-                }
-                result=sb.toString().trim();
-            }catch(Exception ignored){}
+            for(String t:Dicionario.tentativas(word)){
+                try{result=Dicionario.ler(httpGet(Dicionario.url(t)));}catch(Exception ignored){}
+                if(result!=null&&!result.isEmpty()){if(!t.equalsIgnoreCase(word))result=t+"\n"+result;break;}
+            }
             if(result==null||result.isEmpty()){
                 try{
                     JSONObject w=new JSONObject(httpGet("https://pt.wikipedia.org/api/rest_v1/page/summary/"+URLEncoder.encode(word,"UTF-8")));
@@ -623,26 +681,72 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    List<Anotacao> anotacoes(){
+        try{return Anotacao.ler(prefs.getString("anotacoes","[]"));}catch(IllegalArgumentException e){return new ArrayList<>();}
+    }
+    boolean salvarAnotacao(String livro,int pagina,String texto){
+        if(texto.trim().isEmpty())return false;
+        List<Anotacao> l=anotacoes();l.add(0,new Anotacao(livro,pagina,texto.trim(),System.currentTimeMillis()));
+        prefs.edit().putString("anotacoes",Anotacao.escrever(l)).apply();return true;
+    }
+    void apagarAnotacao(Anotacao n){
+        new AlertDialog.Builder(this).setTitle("Apagar anotação?").setMessage(n.texto)
+            .setPositiveButton("Apagar",(d,w)->{
+                List<Anotacao> l=anotacoes();
+                for(int i=l.size()-1;i>=0;i--)if(l.get(i).quando==n.quando&&l.get(i).texto.equals(n.texto))l.remove(i);
+                prefs.edit().putString("anotacoes",Anotacao.escrever(l)).apply();show("Notas");
+            }).setNegativeButton("Cancelar",null).show();
+    }
     void screenNotes(){
         content.addView(tv("📝 Anotações",22,INK,true));
-        content.addView(tv("Ideias, frases e o que ficou da leitura. Fica salvo neste aparelho.",13,MUTED,false));
+        content.addView(tv("Ideias, frases e o que ficou da leitura, separadas por livro. No leitor, use “Anotar nesta página”.",13,MUTED,false));
         addSpace(content,8);
         LinearLayout add=card();
+        List<String> opcoes=new ArrayList<>();
+        for(String[] b:books())if(b[2].equals("Lendo"))opcoes.add(b[0]);
+        for(String[] b:books())if(!b[2].equals("Lendo"))opcoes.add(b[0]);
+        opcoes.add("Sem livro");
+        Spinner livro=new Spinner(this);
+        livro.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,opcoes));
+        add.addView(livro);
+        EditText pag=input("Página (opcional)");pag.setInputType(InputType.TYPE_CLASS_NUMBER);add.addView(pag);
         EditText note=input("Escreva uma anotação…");note.setMinLines(3);note.setGravity(Gravity.TOP);add.addView(note);
         Button save=btn("Salvar anotação",TEAL);
         save.setOnClickListener(v->{
-            String s=note.getText().toString().trim();if(s.isEmpty())return;
-            String line=new SimpleDateFormat("dd/MM/yyyy HH:mm",Locale.US).format(new Date())+" — "+s.replace("\n"," ");
-            String old=prefs.getString("notes","");
-            prefs.edit().putString("notes",old.isEmpty()?line:line+"\n"+old).apply();
-            show("Notas");
+            boolean semLivro=livro.getSelectedItemPosition()==opcoes.size()-1;
+            if(salvarAnotacao(semLivro?"":opcoes.get(livro.getSelectedItemPosition()),parseInt(pag.getText().toString()),note.getText().toString()))show("Notas");
         });
         add.addView(save);content.addView(add);
         String notes=prefs.getString("notes","");
-        if(notes.isEmpty())content.addView(tv("Nenhuma anotação ainda.",14,MUTED,false));
-        else for(String line:notes.split("\n")){
-            LinearLayout c=card();c.addView(tv(line,15,INK,false));content.addView(c);
+        List<Anotacao> todas=anotacoes();
+        if(notes.isEmpty()&&todas.isEmpty())content.addView(tv("Nenhuma anotação ainda.",14,MUTED,false));
+        for(Map.Entry<String,List<Anotacao>> g:Anotacao.porLivro(todas).entrySet()){
+            LinearLayout c=card();c.addView(tv(g.getKey().isEmpty()?"Sem livro":g.getKey(),17,INK,true));
+            for(Anotacao n:g.getValue()){
+                addSpace(c,8);
+                c.addView(tv(new SimpleDateFormat("dd/MM/yyyy HH:mm",Locale.US).format(new Date(n.quando))+(n.pagina>0?" • página "+n.pagina:""),12,GOLD,true));
+                TextView x=tv(n.texto,15,INK,false);x.setTextIsSelectable(true);c.addView(x);
+                TextView ap=tv("Apagar",13,ERRO,false);ap.setPadding(0,dp(6),dp(20),dp(6));ap.setOnClickListener(v->apagarAnotacao(n));
+                c.addView(ap,new LinearLayout.LayoutParams(-2,-2));
+            }
+            content.addView(c);
         }
+        if(!notes.isEmpty()){
+            LinearLayout c=card();c.addView(tv("Anotações antigas",17,INK,true));
+            for(String line:notes.split("\n")){addSpace(c,6);c.addView(tv(line,15,INK,false));}
+            content.addView(c);
+        }
+        LinearLayout bk=card();
+        bk.addView(tv("Backup",18,INK,true));
+        bk.addView(tv("Salva num arquivo a fila, as páginas, o histórico e as anotações. Os livros não vão junto: depois de restaurar, baixe de novo e a leitura continua na mesma página.",13,MUTED,false));
+        addSpace(bk,6);
+        Button sb=btn("Salvar backup",TEAL);
+        sb.setOnClickListener(v->pedirArquivo(new android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).setType("application/json")
+            .putExtra(android.content.Intent.EXTRA_TITLE,"dashboard-leitura-backup.json"),SALVAR_BACKUP));
+        bk.addView(sb);addSpace(bk,6);
+        Button rb=ghost("Restaurar backup");
+        rb.setOnClickListener(v->pedirArquivo(new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).setType("*/*"),ABRIR_BACKUP));
+        bk.addView(rb);content.addView(bk);
         LinearLayout about=card();
         about.addView(tv("Sobre este app",16,INK,true));
         about.addView(tv("Mesmos objetivos do Dashboard de Leitura: 30 min/dia em 3 sessões de 10, livro atual e registro só quando você conta. A internet entra como auxílio — domínio público, capas, sinopses e dicionário por API, tudo dentro do aplicativo, sem abrir navegador. Obra protegida: só a sua cópia ou ebook oficial.",13,MUTED,false));
