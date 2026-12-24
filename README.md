@@ -1,6 +1,12 @@
-# Dashboard de Leitura 1.4 (Android)
+# Dashboard de Leitura 1.5 (Android)
 
 30 minutos de leitura por dia, em 3 sessões de 10. Java puro, sem dependências. Android 7.0+.
+
+## Novidades da 1.5
+- Buscas e dicionário tentam de novo sozinhos em falhas passageiras e dizem o motivo certo do erro.
+- Botão "Tentar de novo"; a lupa do teclado também busca; busca antiga não aparece por cima da nova.
+- Palavra já consultada aparece na hora.
+- Aba Online mais simples: um botão principal e, sem resultado em texto, atalho para procurar em PDF.
 
 ## Novidades da 1.4
 - Leitor em tela cheia: deslizar vira a página; fundo creme, branco ou noite; letra e espaço ajustáveis.

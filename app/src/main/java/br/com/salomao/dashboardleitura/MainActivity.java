@@ -492,22 +492,25 @@ public class MainActivity extends Activity {
     // ---------- ONLINE (tudo dentro do app, via API) ----------
     void screenOnline(){
         content.addView(tv("🌐 Biblioteca online",22,INK,true));
-        content.addView(tv("Funciona com auxílio da internet, dentro do aplicativo: busca, capas, sinopses e texto de domínio público são baixados por API e exibidos aqui — sem abrir navegador.",13,MUTED,false));
+        content.addView(tv("Livros gratuitos em domínio público. Depois de baixados, abrem sem internet.",13,MUTED,false));
         addSpace(content,8);
         LinearLayout search=card();
         search.addView(tv("Buscar livro",18,INK,true));
         EditText q=input("Título ou autor (ex.: Machado de Assis)");search.addView(q);
         LinearLayout results=new LinearLayout(this);results.setOrientation(LinearLayout.VERTICAL);
-        Button gut=btn("📜 Domínio público (Gutenberg)",TEAL);
-        gut.setOnClickListener(v->searchGutenberg(q.getText().toString(),results));
-        search.addView(gut);addSpace(search,6);
-        Button ia=btn("📄 PDF em domínio público (Internet Archive)",GOLD);
-        CheckBox idiomas=new CheckBox(this);idiomas.setText("Incluir PDFs em outros idiomas");idiomas.setTextColor(INK);
-        ia.setOnClickListener(v->searchArchive(q.getText().toString(),!idiomas.isChecked(),results));
-        search.addView(ia);search.addView(idiomas);addSpace(search,6);
-        Button ol=btn("🔎 Capas e sinopses (Open Library)",INK);
-        ol.setOnClickListener(v->searchOpenLibrary(q.getText().toString(),results));
-        search.addView(ol);
+        Button gut=btn("Buscar livros para ler",TEAL);
+        gut.setOnClickListener(v->{fecharTeclado(v);searchGutenberg(q.getText().toString(),results);});
+        lupa(q,()->searchGutenberg(q.getText().toString(),results));
+        search.addView(gut);addSpace(search,8);
+        CheckBox idiomas=new CheckBox(this);idiomas.setText("PDFs em qualquer idioma");idiomas.setTextColor(INK);
+        Button ia=ghost("Buscar em PDF");
+        ia.setOnClickListener(v->{fecharTeclado(v);searchArchive(q.getText().toString(),!idiomas.isChecked(),results);});
+        Button ol=ghost("Capas e resumos");
+        ol.setOnClickListener(v->{fecharTeclado(v);searchOpenLibrary(q.getText().toString(),results);});
+        LinearLayout outros=new LinearLayout(this);
+        outros.addView(ia,new LinearLayout.LayoutParams(0,-2,1));
+        LinearLayout.LayoutParams po=new LinearLayout.LayoutParams(0,-2,1);po.leftMargin=dp(8);outros.addView(ol,po);
+        search.addView(outros);search.addView(idiomas);
         search.addView(results);content.addView(search);
 
         LinearLayout sug=card();
@@ -528,7 +531,8 @@ public class MainActivity extends Activity {
         EditText w=input("Palavra para consultar");dic.addView(w);
         LinearLayout dres=new LinearLayout(this);dres.setOrientation(LinearLayout.VERTICAL);
         Button db=btn("Consultar significado",GOLD);
-        db.setOnClickListener(v->lookupWord(w.getText().toString().trim(),dres));
+        db.setOnClickListener(v->{fecharTeclado(v);lookupWord(w.getText().toString().trim(),dres);});
+        lupa(w,()->lookupWord(w.getText().toString().trim(),dres));
         dic.addView(db);dic.addView(dres);content.addView(dic);
     }
     void loading(LinearLayout box,String msg){box.removeAllViews();box.addView(tv(msg,14,MUTED,false));}
@@ -538,17 +542,50 @@ public class MainActivity extends Activity {
             HttpURLConnection c=(HttpURLConnection)new URL(url.replaceFirst("^http:","https:")).openConnection();
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(15000);c.setReadTimeout(30000);
-            c.setRequestProperty("User-Agent","DashboardDeLeitura/1.4 (Android; uso pessoal)");
+            c.setRequestProperty("User-Agent","DashboardDeLeitura/1.5 (Android; uso pessoal)");
             c.setRequestProperty("Accept","application/json,text/plain,*/*");
             int status=c.getResponseCode();
             if(status==200)return c.getInputStream();
-            String para=c.getHeaderField("Location");c.disconnect();
-            if(status<300||status>=400||para==null)throw new IOException("HTTP "+status);
+            String para=c.getHeaderField("Location"),espera=c.getHeaderField("Retry-After");c.disconnect();
+            if(status<300||status>=400||para==null)throw new ErroHttp(status,espera==null?1:Math.max(1,parseInt(espera)));
             url=new URL(c.getURL(),para).toString();
         }
         throw new IOException("redirecionamentos demais");
     }
+    /** O site respondeu, mas recusou. */
+    static final class ErroHttp extends IOException{
+        final int status,espera;
+        ErroHttp(int status,int espera){super("HTTP "+status);this.status=status;this.espera=espera;}
+        boolean passageiro(){return status==429||status>=500;}
+    }
+    /** Tenta de novo uma vez quando a falha costuma passar sozinha. */
     String httpGet(String url)throws IOException{
+        try{return baixarTexto(url);}
+        catch(ErroHttp e){if(!e.passageiro()||e.espera>8)throw e;dormir(e.espera*1000L);}
+        catch(java.net.UnknownHostException e){throw e;}
+        catch(IOException e){dormir(1000);}
+        return baixarTexto(url);
+    }
+    private static void dormir(long ms){try{Thread.sleep(ms);}catch(InterruptedException e){Thread.currentThread().interrupt();}}
+    static String explicar(Exception e){
+        if(e instanceof ErroHttp)return ((ErroHttp)e).passageiro()?"O site está ocupado agora. Espere um pouco e tente de novo.":"O site recusou o pedido (código "+((ErroHttp)e).status+").";
+        return e instanceof IOException?"Não consegui conectar. Confira a internet e tente de novo.":"O site respondeu de um jeito inesperado. Tente de novo mais tarde.";
+    }
+    /** Cada busca ganha um número: resposta de busca antiga não aparece por cima da nova. */
+    int buscaAtual=0;
+    void falhou(LinearLayout box,Exception e,Runnable denovo){
+        box.removeAllViews();box.addView(tv(explicar(e),14,ERRO,false));addSpace(box,6);
+        Button b=ghost("↻ Tentar de novo");b.setOnClickListener(v->denovo.run());box.addView(b);
+    }
+    void fecharTeclado(View v){
+        ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(v.getWindowToken(),0);
+    }
+    /** A tecla de lupa do teclado faz o mesmo que o botão. */
+    void lupa(EditText e,Runnable acao){
+        e.setSingleLine(true);e.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        e.setOnEditorActionListener((v,id,ev)->{if(id!=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH)return false;fecharTeclado(v);acao.run();return true;});
+    }
+    private String baixarTexto(String url)throws IOException{
         try(InputStream in=abrirUrl(url);ByteArrayOutputStream out=new ByteArrayOutputStream()){
             byte[] buf=new byte[8192];int n;while((n=in.read(buf))>0)out.write(buf,0,n);
             return out.toString("UTF-8");
@@ -561,19 +598,21 @@ public class MainActivity extends Activity {
     void searchGutenberg(String query,LinearLayout box){
         String url=Acervo.urlGutenberg(query);
         if(url==null){Toast.makeText(this,"Digite um título ou autor",Toast.LENGTH_SHORT).show();return;}
-        loading(box,"Buscando no Project Gutenberg…");
+        loading(box,"Buscando no Project Gutenberg…");final int vez=++buscaAtual;
         new Thread(()->{
             try{
                 List<Acervo.Item> itens=Acervo.lerGutenberg(httpGet(url));
                 ui.post(()->{
+                    if(vez!=buscaAtual)return;
                     box.removeAllViews();
-                    if(itens.isEmpty()){box.addView(tv("Nada em português por esse termo. Muitos títulos usam grafia antiga: tente o sobrenome do autor ou o botão de PDF.",14,MUTED,false));return;}
-                    box.addView(tv("Domínio público — toque para ler aqui dentro:",14,TEAL,true));
+                    if(itens.isEmpty()){box.addView(tv("Nada em texto por esse termo. Tente o sobrenome do autor (títulos antigos usam outra grafia) ou procure em PDF.",14,MUTED,false));
+                        addSpace(box,6);Button p=ghost("Procurar “"+query.trim()+"” em PDF");p.setOnClickListener(v->searchArchive(query,true,box));box.addView(p);return;}
+                    box.addView(tv("Livros em texto (Project Gutenberg)",14,TEAL,true));
                     for(Acervo.Item it:itens.subList(0,Math.min(15,itens.size())))box.addView(linhaLivro(it,Acervo.urlCapaGutenberg(it.id),"📖 Ler no app",
                         b->leitor.baixarEAbrir(it.titulo,it.autor,Acervo.urlTextoGutenberg(it.id),b)));
                 });
             }catch(Exception e){
-                ui.post(()->{box.removeAllViews();box.addView(tv("Não consegui buscar agora. Confira a conexão e tente de novo.",14,ERRO,false));});
+                ui.post(()->{if(vez==buscaAtual)falhou(box,e,()->searchGutenberg(query,box));});
             }
         }).start();
     }
@@ -585,7 +624,7 @@ public class MainActivity extends Activity {
         LinearLayout col=new LinearLayout(this);col.setOrientation(LinearLayout.VERTICAL);col.setPadding(dp(12),0,0,0);
         col.addView(tv(it.titulo,16,INK,true));
         col.addView(tv(it.autor+(it.ano.isEmpty()?"":" • "+it.ano),13,MUTED,false));
-        Button ler=btn(rotulo,TEAL);ler.setOnClickListener(v->acao.ler(ler));col.addView(ler);
+        addSpace(col,4);Button ler=btn(rotulo,TEAL);ler.setOnClickListener(v->acao.ler(ler));col.addView(ler);addSpace(col,6);
         Button add=ghost("＋ Quero ler");
         add.setOnClickListener(v->{addBook(it.titulo.replace("|"," "),it.autor.replace("|"," "));Toast.makeText(this,"Adicionado à fila",Toast.LENGTH_SHORT).show();});
         col.addView(add);
@@ -601,18 +640,19 @@ public class MainActivity extends Activity {
     void searchArchive(String termo,boolean soPortugues,LinearLayout box){
         String url=Acervo.urlBusca(termo,soPortugues);
         if(url==null){Toast.makeText(this,"Digite um título ou autor",Toast.LENGTH_SHORT).show();return;}
-        loading(box,"Buscando PDFs no Internet Archive…");
+        loading(box,"Buscando PDFs no Internet Archive…");final int vez=++buscaAtual;
         new Thread(()->{
             try{
                 List<Acervo.Item> itens=Acervo.lerBusca(httpGet(url));
                 ui.post(()->{
+                    if(vez!=buscaAtual)return;
                     box.removeAllViews();
                     if(itens.isEmpty()){box.addView(tv("Nenhum PDF em domínio público por esse termo. Tente só o sobrenome do autor ou inclua outros idiomas.",14,MUTED,false));return;}
-                    box.addView(tv("Publicados até "+Acervo.ANO_LIMITE+" ou marcados como domínio público:",14,TEAL,true));
+                    box.addView(tv("PDFs do Internet Archive: até "+Acervo.ANO_LIMITE+" ou marcados como domínio público",14,TEAL,true));
                     for(Acervo.Item it:itens)box.addView(linhaLivro(it,Acervo.urlCapa(it.id),"📄 Ler PDF no app",b->baixarDoArchive(it,b)));
                 });
             }catch(Exception e){
-                ui.post(()->{box.removeAllViews();box.addView(tv("Não consegui buscar agora. Confira a conexão e tente de novo.",14,ERRO,false));});
+                ui.post(()->{if(vez==buscaAtual)falhou(box,e,()->searchArchive(termo,soPortugues,box));});
             }
         }).start();
     }
@@ -637,7 +677,7 @@ public class MainActivity extends Activity {
     }
     void searchOpenLibrary(String query,LinearLayout box){
         if(query.trim().isEmpty()){Toast.makeText(this,"Digite um título ou autor",Toast.LENGTH_SHORT).show();return;}
-        loading(box,"Buscando capas e sinopses…");
+        loading(box,"Buscando capas e sinopses…");final int vez=++buscaAtual;
         new Thread(()->{
             try{
                 String url="https://openlibrary.org/search.json?limit=10&fields=title,author_name,cover_i,first_publish_year,key&q="
@@ -645,9 +685,10 @@ public class MainActivity extends Activity {
                 JSONObject root=new JSONObject(httpGet(url));
                 JSONArray docs=root.optJSONArray("docs");
                 ui.post(()->{
+                    if(vez!=buscaAtual)return;
                     box.removeAllViews();
                     if(docs==null||docs.length()==0){box.addView(tv("Nada encontrado por esse termo.",14,MUTED,false));return;}
-                    box.addView(tv("Resultados (capa e dados dentro do app):",14,TEAL,true));
+                    box.addView(tv("Capas e resumos (Open Library). Aqui não dá para ler o livro.",14,TEAL,true));
                     for(int i=0;i<docs.length();i++){
                         try{
                             JSONObject d=docs.getJSONObject(i);
@@ -680,6 +721,7 @@ public class MainActivity extends Activity {
                                     Object desc=w.opt("description");String s="";
                                     if(desc instanceof String)s=(String)desc;
                                     else if(desc instanceof JSONObject)s=((JSONObject)desc).optString("value","");
+                                    s=s.replaceAll("[*_]{2}","").replaceAll("\\[([^\\]]*)\\]\\([^)]*\\)","$1").trim();
                                     if(s.length()>320)s=s.substring(0,320)+"…";
                                     final String fs=s;if(!fs.isEmpty())ui.post(()->syn.setText(fs));
                                 }catch(Exception ignored){}
@@ -688,28 +730,36 @@ public class MainActivity extends Activity {
                     }
                 });
             }catch(Exception e){
-                ui.post(()->{box.removeAllViews();box.addView(tv("Não consegui buscar agora. Confira a conexão e tente de novo.",14,ERRO,false));});
+                ui.post(()->{if(vez==buscaAtual)falhou(box,e,()->searchOpenLibrary(query,box));});
             }
         }).start();
     }
+    /** Palavras já consultadas: repetir não gasta internet. */
+    final Map<String,String> consultadas=new HashMap<>();
     void lookupWord(String word,LinearLayout box){
         if(word.isEmpty())return;
+        String pronta=consultadas.get(word);
+        if(pronta!=null){box.removeAllViews();box.addView(tv(pronta,15,INK,false));return;}
         loading(box,"Consultando…");
         new Thread(()->{
-            String result=null;
-            for(String t:Dicionario.tentativas(word)){
-                try{result=Dicionario.ler(httpGet(Dicionario.url(t)));}catch(Exception ignored){}
-                if(result!=null&&!result.isEmpty()){if(!t.equalsIgnoreCase(word))result=t+"\n"+result;break;}
-            }
-            if(result==null||result.isEmpty()){
-                try{
-                    JSONObject w=new JSONObject(httpGet("https://pt.wikipedia.org/api/rest_v1/page/summary/"+URLEncoder.encode(word,"UTF-8")));
-                    result=w.optString("extract","");
-                }catch(Exception ignored){}
-            }
-            final String fr=result;
-            ui.post(()->{box.removeAllViews();
-                box.addView(tv(fr==null||fr.isEmpty()?"Não achei essa palavra agora. Confira a grafia ou a conexão.":fr,15,INK,false));});
+            String achado="";Exception erro=null;
+            try{
+                for(String t:Dicionario.tentativas(word)){
+                    achado=Dicionario.ler(httpGet(Dicionario.url(t)));
+                    if(!achado.isEmpty()){if(!t.equalsIgnoreCase(word))achado=t+"\n"+achado;break;}
+                }
+            }catch(Exception e){erro=e;}
+            if(achado.isEmpty())try{
+                achado=new JSONObject(httpGet("https://pt.wikipedia.org/api/rest_v1/page/summary/"+URLEncoder.encode(word,"UTF-8").replace("+","%20"))).optString("extract","");
+                if(!achado.isEmpty())achado="Na Wikipédia:\n"+achado;
+            }catch(ErroHttp e){if(e.status!=404&&erro==null)erro=e;}
+            catch(Exception e){if(erro==null)erro=e;}
+            final String fr=achado;final Exception falha=erro;
+            ui.post(()->{
+                if(!fr.isEmpty()){consultadas.put(word,fr);box.removeAllViews();box.addView(tv(fr,15,INK,false));}
+                else if(falha!=null)falhou(box,falha,()->lookupWord(word,box));
+                else{box.removeAllViews();box.addView(tv("Não achei “"+word+"”. Livros antigos usam outra grafia: tente a atual (ex.: “elle” → “ele”).",15,INK,false));}
+            });
         }).start();
     }
 
