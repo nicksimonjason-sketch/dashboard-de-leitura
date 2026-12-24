@@ -296,6 +296,17 @@ public class MainActivity extends Activity {
         content.addView(tv("Sua fila de leitura",22,INK,true));
         content.addView(tv("Obra protegida entra só pela sua cópia/ebook oficial. Domínio público: busque na aba Online e toque em Ler no app. O livro fica salvo no aparelho.",13,MUTED,false));
         addSpace(content,8);
+        LinearLayout meu=card();
+        meu.addView(tv("PDF do celular",18,INK,true));
+        meu.addView(tv("Abra um PDF que você já tem ou baixou de outro site. O app guarda uma cópia e o marcador.",13,MUTED,false));
+        botaoPdf=btn("Escolher PDF",TEAL);
+        botaoPdf.setOnClickListener(v->{
+            android.content.Intent i=new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(android.content.Intent.CATEGORY_OPENABLE);i.setType("application/pdf");
+            try{startActivityForResult(i,PEGAR_PDF);}
+            catch(android.content.ActivityNotFoundException e){Toast.makeText(this,"Este celular não tem um seletor de arquivos.",Toast.LENGTH_LONG).show();}
+        });
+        meu.addView(botaoPdf);content.addView(meu);
         List<String[]> bs=books();
         for(int i=0;i<bs.size();i++){
             final int idx=i;String[] b=bs.get(i);
@@ -326,6 +337,9 @@ public class MainActivity extends Activity {
                 abrir.setOnClickListener(v->leitor.abrir(b[0],b[5]));
                 c.addView(abrir);
             }
+            Button tirar=ghost("Remover livro");
+            tirar.setOnClickListener(v->removerLivro(idx));
+            addSpace(c,6);c.addView(tirar);
             content.addView(c);
         }
         LinearLayout add=card();
@@ -340,6 +354,29 @@ public class MainActivity extends Activity {
             saveBooks(all);show("Livros");
         });
         add.addView(save);content.addView(add);
+    }
+    static final int PEGAR_PDF=7;
+    Button botaoPdf;
+    @Override protected void onActivityResult(int req,int res,android.content.Intent dados){
+        super.onActivityResult(req,res,dados);
+        if(req!=PEGAR_PDF||res!=RESULT_OK||dados==null||dados.getData()==null)return;
+        final android.net.Uri uri=dados.getData();
+        String nome="Livro em PDF";
+        try(android.database.Cursor c=getContentResolver().query(uri,new String[]{android.provider.OpenableColumns.DISPLAY_NAME},null,null,null)){
+            if(c!=null&&c.moveToFirst()&&c.getString(0)!=null)nome=c.getString(0).replaceFirst("(?i)\\.pdf$","");
+        }catch(RuntimeException ignored){}
+        if(botaoPdf==null||!botaoPdf.isAttachedToWindow())show("Livros");
+        leitor.guardarPdf(nome,"PDF do celular","meu_"+System.currentTimeMillis()+".pdf",0,()->getContentResolver().openInputStream(uri),botaoPdf);
+    }
+    void removerLivro(int idx){
+        String[] b=books().get(idx);
+        new AlertDialog.Builder(this).setTitle("Remover livro?")
+            .setMessage(b[0]+"\n\nSai da fila"+(b.length>5?" e o arquivo salvo no app é apagado":"")+". O histórico de leitura continua.")
+            .setPositiveButton("Remover",(d,w)->{
+                List<String[]> todos=books();
+                if(b.length>5)Leitor.arquivo(this,b[5]).delete();
+                todos.remove(idx);saveBooks(todos);show("Livros");
+            }).setNegativeButton("Cancelar",null).show();
     }
     void editBook(int idx){
         List<String[]> bs=books();String[] b=bs.get(idx);
@@ -363,6 +400,10 @@ public class MainActivity extends Activity {
         Button gut=btn("📜 Domínio público (Gutenberg)",TEAL);
         gut.setOnClickListener(v->searchGutenberg(q.getText().toString(),results));
         search.addView(gut);addSpace(search,6);
+        Button ia=btn("📄 PDF em domínio público (Internet Archive)",GOLD);
+        CheckBox idiomas=new CheckBox(this);idiomas.setText("Incluir PDFs em outros idiomas");idiomas.setTextColor(INK);
+        ia.setOnClickListener(v->searchArchive(q.getText().toString(),!idiomas.isChecked(),results));
+        search.addView(ia);search.addView(idiomas);addSpace(search,6);
         Button ol=btn("🔎 Capas e sinopses (Open Library)",INK);
         ol.setOnClickListener(v->searchOpenLibrary(q.getText().toString(),results));
         search.addView(ol);
@@ -370,8 +411,8 @@ public class MainActivity extends Activity {
 
         LinearLayout sug=card();
         sug.addView(tv("Sugestões para começar",18,INK,true));
-        String[][] sugs={{"Dom Casmurro","Machado de Assis"},{"Memórias Póstumas de Brás Cubas","Machado de Assis"},
-            {"O Cortiço","Aluísio Azevedo"},{"Iracema","José de Alencar"},{"A Moreninha","Joaquim Manuel de Macedo"}};
+        String[][] sugs={{"Dom Casmurro","Machado de Assis"},{"Memorias Posthumas de Braz Cubas","Machado de Assis"},
+            {"O Cortiço","Aluísio Azevedo"},{"Iracema","José de Alencar"},{"Os Maias","Eça de Queirós"}};
         for(String[] s:sugs){
             Button b=ghost("📖 "+s[0]+" — "+s[1]);
             LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.setMargins(0,dp(4),0,dp(4));b.setLayoutParams(p);
@@ -390,90 +431,108 @@ public class MainActivity extends Activity {
         dic.addView(db);dic.addView(dres);content.addView(dic);
     }
     void loading(LinearLayout box,String msg){box.removeAllViews();box.addView(tv(msg,14,MUTED,false));}
-    String httpGet(String url)throws Exception{
-        // segue redirecionamentos à mão: o Gutenberg às vezes aponta para http, que o app não permite
+    /** Abre só por https, seguindo redirecionamentos. Quem chama fecha. */
+    InputStream abrirUrl(String url)throws IOException{
         for(int volta=0;volta<6;volta++){
             HttpURLConnection c=(HttpURLConnection)new URL(url.replaceFirst("^http:","https:")).openConnection();
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(15000);c.setReadTimeout(30000);
-            c.setRequestProperty("User-Agent","DashboardDeLeitura/1.1 (Android; uso pessoal)");
+            c.setRequestProperty("User-Agent","DashboardDeLeitura/1.2 (Android; uso pessoal)");
             c.setRequestProperty("Accept","application/json,text/plain,*/*");
-            try{
-                int status=c.getResponseCode();
-                if(status>=300&&status<400){url=new URL(c.getURL(),c.getHeaderField("Location")).toString();continue;}
-                if(status!=200)throw new IOException("HTTP "+status);
-                try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
-                    byte[] buf=new byte[8192];int n;while((n=in.read(buf))>0)out.write(buf,0,n);
-                    return out.toString("UTF-8");
-                }
-            }finally{c.disconnect();}
+            int status=c.getResponseCode();
+            if(status==200)return c.getInputStream();
+            String para=c.getHeaderField("Location");c.disconnect();
+            if(status<300||status>=400||para==null)throw new IOException("HTTP "+status);
+            url=new URL(c.getURL(),para).toString();
         }
         throw new IOException("redirecionamentos demais");
     }
+    String httpGet(String url)throws IOException{
+        try(InputStream in=abrirUrl(url);ByteArrayOutputStream out=new ByteArrayOutputStream()){
+            byte[] buf=new byte[8192];int n;while((n=in.read(buf))>0)out.write(buf,0,n);
+            return out.toString("UTF-8");
+        }
+    }
     Bitmap httpBitmap(String url){
-        try{HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();
-            c.setConnectTimeout(12000);c.setReadTimeout(20000);
-            try(InputStream in=c.getInputStream()){return BitmapFactory.decodeStream(in);}
-            finally{c.disconnect();}
-        }catch(Exception e){return null;}
+        try(InputStream in=abrirUrl(url)){return BitmapFactory.decodeStream(in);}
+        catch(Exception e){return null;}
     }
     void searchGutenberg(String query,LinearLayout box){
-        if(query.trim().isEmpty()){Toast.makeText(this,"Digite um título ou autor",Toast.LENGTH_SHORT).show();return;}
+        String url=Acervo.urlGutenberg(query);
+        if(url==null){Toast.makeText(this,"Digite um título ou autor",Toast.LENGTH_SHORT).show();return;}
         loading(box,"Buscando no Project Gutenberg…");
         new Thread(()->{
             try{
-                String url="https://gutendex.com/books/?languages=pt&search="+URLEncoder.encode(query.trim(),"UTF-8");
-                JSONObject root=new JSONObject(httpGet(url));
-                JSONArray arr=root.getJSONArray("results");
+                List<Acervo.Item> itens=Acervo.lerGutenberg(httpGet(url));
                 ui.post(()->{
                     box.removeAllViews();
-                    if(arr.length()==0){box.addView(tv("Nada em português por esse termo. Tente o sobrenome do autor.",14,MUTED,false));return;}
+                    if(itens.isEmpty()){box.addView(tv("Nada em português por esse termo. Muitos títulos usam grafia antiga: tente o sobrenome do autor ou o botão de PDF.",14,MUTED,false));return;}
                     box.addView(tv("Domínio público — toque para ler aqui dentro:",14,TEAL,true));
-                    for(int i=0;i<Math.min(10,arr.length());i++){
-                        try{
-                            JSONObject b=arr.getJSONObject(i);
-                            String t=b.optString("title","(sem título)");
-                            String author="";JSONArray au=b.optJSONArray("authors");
-                            if(au!=null&&au.length()>0)author=au.getJSONObject(0).optString("name","");
-                            JSONObject formats=b.optJSONObject("formats");
-                            String textUrl=null,cover=null;
-                            if(formats!=null){
-                                Iterator<String> keys=formats.keys();
-                                while(keys.hasNext()){String k=keys.next();
-                                    if(k.startsWith("text/plain"))textUrl=formats.optString(k);
-                                    if(k.startsWith("image/"))cover=formats.optString(k);}
-                            }
-                            final String ft=t,fa=author,fu=textUrl,fc=cover;
-                            LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);
-                            row.setPadding(0,dp(8),0,dp(8));
-                            ImageView iv=new ImageView(this);iv.setLayoutParams(new LinearLayout.LayoutParams(dp(48),dp(68)));
-                            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);iv.setBackground(bg(CREME,6));
-                            row.addView(iv);
-                            LinearLayout col=new LinearLayout(this);col.setOrientation(LinearLayout.VERTICAL);
-                            col.setPadding(dp(12),0,0,0);
-                            col.addView(tv(ft,16,INK,true));col.addView(tv(fa,13,MUTED,false));
-                            Button read=btn(fu!=null?"📖 Ler no app":"Sem texto disponível",TEAL);
-                            read.setEnabled(fu!=null);
-                            read.setOnClickListener(v->leitor.baixarEAbrir(ft,fa,fu,read));
-                            col.addView(read);
-                            Button add=ghost("＋ Quero ler");
-                            add.setOnClickListener(v->{addBook(ft,fa);Toast.makeText(this,"Adicionado à fila",Toast.LENGTH_SHORT).show();});
-                            col.addView(add);
-                            row.addView(col,new LinearLayout.LayoutParams(0,-2,1));
-                            box.addView(row);
-                            if(fc!=null)new Thread(()->{Bitmap bm=httpBitmap(fc);if(bm!=null)ui.post(()->iv.setImageBitmap(bm));}).start();
-                        }catch(Exception ignored){}
-                    }
+                    for(Acervo.Item it:itens.subList(0,Math.min(15,itens.size())))box.addView(linhaLivro(it,Acervo.urlCapaGutenberg(it.id),"📖 Ler no app",
+                        b->leitor.baixarEAbrir(it.titulo,it.autor,Acervo.urlTextoGutenberg(it.id),b)));
                 });
             }catch(Exception e){
                 ui.post(()->{box.removeAllViews();box.addView(tv("Não consegui buscar agora. Confira a conexão e tente de novo.",14,ERRO,false));});
             }
         }).start();
     }
+    interface AoLer{void ler(Button b);}
+    View linhaLivro(Acervo.Item it,String capa,String rotulo,AoLer acao){
+        LinearLayout row=new LinearLayout(this);row.setPadding(0,dp(8),0,dp(8));
+        ImageView iv=new ImageView(this);iv.setLayoutParams(new LinearLayout.LayoutParams(dp(48),dp(68)));
+        iv.setScaleType(ImageView.ScaleType.CENTER_CROP);iv.setBackground(bg(CREME,6));row.addView(iv);
+        LinearLayout col=new LinearLayout(this);col.setOrientation(LinearLayout.VERTICAL);col.setPadding(dp(12),0,0,0);
+        col.addView(tv(it.titulo,16,INK,true));
+        col.addView(tv(it.autor+(it.ano.isEmpty()?"":" • "+it.ano),13,MUTED,false));
+        Button ler=btn(rotulo,TEAL);ler.setOnClickListener(v->acao.ler(ler));col.addView(ler);
+        Button add=ghost("＋ Quero ler");
+        add.setOnClickListener(v->{addBook(it.titulo.replace("|"," "),it.autor.replace("|"," "));Toast.makeText(this,"Adicionado à fila",Toast.LENGTH_SHORT).show();});
+        col.addView(add);
+        row.addView(col,new LinearLayout.LayoutParams(0,-2,1));
+        new Thread(()->{Bitmap bm=httpBitmap(capa);if(bm!=null)ui.post(()->iv.setImageBitmap(bm));}).start();
+        return row;
+    }
     void addBook(String t,String a){
         List<String[]> bs=books();
         for(String[] b:bs)if(b[0].equalsIgnoreCase(t))return;
         bs.add(new String[]{t,a,"Quero ler","0","0"});saveBooks(bs);
+    }
+    void searchArchive(String termo,boolean soPortugues,LinearLayout box){
+        String url=Acervo.urlBusca(termo,soPortugues);
+        if(url==null){Toast.makeText(this,"Digite um título ou autor",Toast.LENGTH_SHORT).show();return;}
+        loading(box,"Buscando PDFs no Internet Archive…");
+        new Thread(()->{
+            try{
+                List<Acervo.Item> itens=Acervo.lerBusca(httpGet(url));
+                ui.post(()->{
+                    box.removeAllViews();
+                    if(itens.isEmpty()){box.addView(tv("Nenhum PDF em domínio público por esse termo. Tente só o sobrenome do autor ou inclua outros idiomas.",14,MUTED,false));return;}
+                    box.addView(tv("Publicados até "+Acervo.ANO_LIMITE+" ou marcados como domínio público:",14,TEAL,true));
+                    for(Acervo.Item it:itens)box.addView(linhaLivro(it,Acervo.urlCapa(it.id),"📄 Ler PDF no app",b->baixarDoArchive(it,b)));
+                });
+            }catch(Exception e){
+                ui.post(()->{box.removeAllViews();box.addView(tv("Não consegui buscar agora. Confira a conexão e tente de novo.",14,ERRO,false));});
+            }
+        }).start();
+    }
+    void baixarDoArchive(Acervo.Item it,Button ler){
+        String nome=Leitor.nomeDoArchive(it.id);
+        if(Leitor.arquivo(this,nome).exists()){leitor.abrirDaBusca(it.titulo,it.autor,nome);return;}
+        ler.setEnabled(false);ler.setText("Verificando…");
+        new Thread(()->{
+            Acervo.Pdf achado=null;boolean falhou=false;
+            try{achado=Acervo.escolherPdf(it.id,httpGet(Acervo.urlDetalhes(it.id)));}catch(Exception e){falhou=true;}
+            final Acervo.Pdf pdf=achado;final boolean erro=falhou;
+            ui.post(()->{
+                ler.setEnabled(true);ler.setText("📄 Ler PDF no app");
+                if(!ler.isShown())return;
+                if(pdf==null){Toast.makeText(this,erro?"Sem conexão agora. Tente de novo.":"Este item não tem PDF livre para baixar.",Toast.LENGTH_LONG).show();return;}
+                new AlertDialog.Builder(this).setTitle("Baixar o livro?")
+                    .setMessage(it.titulo+"\n\nTamanho: "+Acervo.tamanho(pdf.bytes)+". Depois de baixado, abre sem internet.")
+                    .setPositiveButton("Baixar",(d,w)->leitor.guardarPdf(it.titulo,it.autor,nome,pdf.bytes,()->abrirUrl(pdf.url),ler))
+                    .setNegativeButton("Cancelar",null).show();
+            });
+        }).start();
     }
     void searchOpenLibrary(String query,LinearLayout box){
         if(query.trim().isEmpty()){Toast.makeText(this,"Digite um título ou autor",Toast.LENGTH_SHORT).show();return;}

@@ -146,7 +146,7 @@ final class Exercicios {
     /** Texto do treino: a página atual do livro baixado; sem livro, um texto do app. */
     private String textoAtual() {
         for (String[] b : m.books())
-            if (b[2].equals("Lendo") && b.length > 5) {
+            if (b[2].equals("Lendo") && b.length > 5 && !Leitor.ehPdf(b[5])) {
                 try {
                     List<String> p = Logica.paginar(Leitor.ler(Leitor.arquivo(m, b[5])), Leitor.POR_PAGINA);
                     return p.get(Math.max(0, Math.min(p.size() - 1, m.parseInt(b[3]) - 1)));
@@ -159,7 +159,7 @@ final class Exercicios {
         LinearLayout card = m.card();
         card.addView(m.tv("2. Ritmo (palavras no centro)", 18, MainActivity.INK, true));
         String texto = textoAtual();
-        card.addView(m.tv(texto.equals(MainActivity.SAMPLE) ? "Usando o texto de treino do app. Abra um livro na aba Online para treinar nele."
+        card.addView(m.tv(texto.equals(MainActivity.SAMPLE) ? "Usando o texto de treino do app. Para treinar no seu livro, abra um do Gutenberg na aba Online (PDF não serve aqui)."
                 : "Usando a página atual do seu livro. O treino não move o marcador.", 13, MainActivity.MUTED, false));
         final String[] palavras = texto.trim().split("\\s+");
         final int[] i = {0};

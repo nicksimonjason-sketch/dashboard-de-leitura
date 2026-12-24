@@ -1,5 +1,9 @@
 package br.com.salomao.dashboardleitura;
 
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.pdf.PdfRenderer;
+import android.os.ParcelFileDescriptor;
 import android.view.View;
 import android.widget.*;
 import java.io.*;
@@ -18,10 +22,67 @@ final class Leitor {
     private TextView corpo, info;
     private ProgressBar barra;
     private Button relogio;
+    private PdfRenderer pdf;
+    private ImageView folha;
+    private Bitmap desenho;
+    private float zoom = 1f;
+    private boolean baixando;
 
     Leitor(MainActivity m) { this.m = m; }
 
-    static File arquivo(MainActivity m, String nome) { return new File(m.getFilesDir(), nome); }
+    static boolean ehPdf(String nome) { return nome.endsWith(".pdf"); }
+
+    /** PDFs ficam fora do backup automático do Android, que tem limite de 25 MB. */
+    static File arquivo(MainActivity m, String nome) {
+        return new File(ehPdf(nome) ? m.getNoBackupFilesDir() : m.getFilesDir(), nome);
+    }
+
+    static int paginasDoPdf(File f) throws IOException {
+        try (ParcelFileDescriptor d = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
+             PdfRenderer r = new PdfRenderer(d)) { return r.getPageCount(); }
+        catch (SecurityException e) { throw new IOException("PDF com senha"); }
+    }
+
+    static String nomeDoArchive(String id) { return "ia_" + id.replaceAll("[^A-Za-z0-9._-]", "_") + ".pdf"; }
+
+    interface Fonte { InputStream abrir() throws IOException; }
+
+    /** Copia para o aparelho, confere se é um PDF que abre e coloca na fila. */
+    void guardarPdf(String titulo, String autor, String nome, long esperado, Fonte fonte, Button botao) {
+        if (baixando) { Toast.makeText(m, "Espere o outro livro terminar.", Toast.LENGTH_SHORT).show(); return; }
+        baixando = true;
+        final String antes = botao.getText().toString();
+        botao.setEnabled(false); botao.setText("Baixando…");
+        new Thread(() -> {
+            File tmp = arquivo(m, "baixando.pdf");
+            String erro = null;
+            try {
+                try (InputStream in = fonte.abrir(); OutputStream out = new FileOutputStream(tmp)) {
+                    if (in == null) throw new IOException("não abriu");
+                    byte[] buf = new byte[65536]; int n; long lidos = 0, avisados = 0;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n); lidos += n;
+                        if (lidos - avisados > 524288) {
+                            avisados = lidos;
+                            final String quanto = esperado > 0 ? Math.min(99, lidos * 100 / esperado) + "%" : Acervo.tamanho(lidos);
+                            m.ui.post(() -> botao.setText("Baixando… " + quanto));
+                        }
+                    }
+                }
+                if (paginasDoPdf(tmp) < 1) throw new IOException("PDF vazio");
+                if (!tmp.renameTo(arquivo(m, nome))) throw new IOException("não salvou");
+            } catch (Exception e) { erro = "Não consegui abrir este PDF. Confira a conexão e o espaço livre, ou tente outra edição."; }
+            tmp.delete();
+            final String falha = erro;
+            m.ui.post(() -> {
+                baixando = false; botao.setEnabled(true); botao.setText(antes);
+                if (falha != null) { Toast.makeText(m, falha, Toast.LENGTH_LONG).show(); return; }
+                registrarNaFila(titulo, autor, nome);
+                if (botao.isShown()) abrir(titulo, nome);
+                else Toast.makeText(m, "Livro salvo: está na aba Livros", Toast.LENGTH_LONG).show();
+            });
+        }).start();
+    }
 
     static String ler(File f) throws IOException {
         try (InputStream in = new FileInputStream(f); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
@@ -66,22 +127,29 @@ final class Leitor {
         if (livro == null) for (String[] b : todos) if (b.length == 5 && b[0].equalsIgnoreCase(t)) { todos.remove(b); break; }
         if (livro == null) {
             int total = 0;
-            try { total = Logica.paginar(ler(arquivo(m, nome)), POR_PAGINA).size(); } catch (IOException ignored) {}
+            try { total = ehPdf(nome) ? paginasDoPdf(arquivo(m, nome)) : Logica.paginar(ler(arquivo(m, nome)), POR_PAGINA).size(); } catch (IOException ignored) {}
             todos.add(new String[]{t, a, "Quero ler", "0", String.valueOf(total), nome});
         }
         m.saveBooks(todos);
     }
 
+    void abrirDaBusca(String titulo, String autor, String nome) { registrarNaFila(titulo, autor, nome); abrir(titulo, nome); }
+
     void abrir(String titulo, String nome) {
-        try { paginas = Logica.paginar(ler(arquivo(m, nome)), POR_PAGINA); }
-        catch (IOException e) { Toast.makeText(m, "Arquivo do livro não encontrado.", Toast.LENGTH_LONG).show(); return; }
+        fecharPdf(); zoom = 1f;
+        try {
+            if (ehPdf(nome)) {
+                ParcelFileDescriptor d = ParcelFileDescriptor.open(arquivo(m, nome), ParcelFileDescriptor.MODE_READ_ONLY);
+                try { pdf = new PdfRenderer(d); } catch (IOException | RuntimeException e) { d.close(); throw new IOException(e); }
+            } else paginas = Logica.paginar(ler(arquivo(m, nome)), POR_PAGINA);
+        } catch (IOException e) { Toast.makeText(m, "Arquivo do livro não encontrado.", Toast.LENGTH_LONG).show(); return; }
         this.titulo = titulo;
         List<String[]> todos = m.books();
         pagina = 0;
         for (String[] b : todos) {
             if (b.length > 5 && b[5].equals(nome)) {
                 b[2] = "Lendo";
-                pagina = Math.max(0, Math.min(paginas.size() - 1, m.parseInt(b[3]) - 1));
+                pagina = Math.max(0, Math.min(total() - 1, m.parseInt(b[3]) - 1));
             } else if (b[2].equals("Lendo")) b[2] = "Quero ler";
         }
         m.saveBooks(todos);
@@ -91,20 +159,53 @@ final class Leitor {
         m.iniciarCronometro();
     }
 
+    private int total() { return pdf != null ? pdf.getPageCount() : paginas.size(); }
+
+    private void fecharPdf() {
+        if (folha != null) folha.setImageDrawable(null);
+        if (desenho != null) { desenho.recycle(); desenho = null; }
+        if (pdf != null) { pdf.close(); pdf = null; }
+        folha = null;
+    }
+
+    private void mudarZoom(float d) {
+        zoom = Math.max(1f, Math.min(3f, zoom + d));
+        desenharFolha();
+    }
+
+    /** Desenha a página do PDF na largura da tela vezes o zoom. */
+    private void desenharFolha() {
+        int largura = Math.round((m.getResources().getDisplayMetrics().widthPixels - m.dp(32)) * zoom);
+        try (PdfRenderer.Page p = pdf.openPage(pagina)) {
+            int altura = Math.max(1, Math.round(largura * (float) p.getHeight() / p.getWidth()));
+            // limite de memória: acima disso a imagem é ampliada pela tela
+            float corte = Math.min(1f, (float) Math.sqrt(9_000_000.0 / ((double) largura * altura)));
+            Bitmap novo = Bitmap.createBitmap(Math.max(1, (int) (largura * corte)), Math.max(1, (int) (altura * corte)), Bitmap.Config.ARGB_8888);
+            novo.eraseColor(Color.WHITE);
+            p.render(novo, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+            folha.setImageBitmap(novo);
+            if (desenho != null) desenho.recycle();
+            desenho = novo;
+            folha.setLayoutParams(new FrameLayout.LayoutParams(largura, altura));
+        } catch (RuntimeException | OutOfMemoryError e) {
+            Toast.makeText(m, "Não consegui mostrar esta página.", Toast.LENGTH_SHORT).show();
+        }
+    }
+
     private void desenhar() {
         LinearLayout c = m.content;
         c.removeAllViews();
         c.addView(m.tv(titulo, 20, MainActivity.INK, true));
         info = m.tv("", 13, MainActivity.MUTED, false);
         c.addView(info);
-        barra = m.barra(paginas.size(), 0);
+        barra = m.barra(total(), 0);
         c.addView(barra);
 
         LinearLayout ferramentas = new LinearLayout(m);
-        Button menor = m.ghost("A−"), maior = m.ghost("A+");
+        Button menor = m.ghost(pdf != null ? "Zoom −" : "A−"), maior = m.ghost(pdf != null ? "Zoom +" : "A+");
         relogio = m.ghost("");
-        menor.setOnClickListener(v -> fonte(-2));
-        maior.setOnClickListener(v -> fonte(2));
+        menor.setOnClickListener(v -> { if (pdf != null) mudarZoom(-0.5f); else fonte(-2); });
+        maior.setOnClickListener(v -> { if (pdf != null) mudarZoom(0.5f); else fonte(2); });
         relogio.setOnClickListener(v -> m.toggleTimer());
         ferramentas.addView(menor, new LinearLayout.LayoutParams(0, -2, 1));
         ferramentas.addView(relogio, new LinearLayout.LayoutParams(0, -2, 2));
@@ -112,12 +213,21 @@ final class Leitor {
         c.addView(ferramentas);
         m.addSpace(c, 8);
 
+        if (pdf != null) {
+            HorizontalScrollView lado = new HorizontalScrollView(m);
+            folha = new ImageView(m);
+            folha.setScaleType(ImageView.ScaleType.FIT_XY);
+            lado.addView(folha);
+            c.addView(lado);
+            m.addSpace(c, 8);
+        } else {
         LinearLayout cartao = m.card();
         corpo = m.tv("", m.prefs.getInt("fonte", 18), MainActivity.INK, false);
         corpo.setLineSpacing(0, 1.35f);
         corpo.setTextIsSelectable(true);
         cartao.addView(corpo);
         c.addView(cartao);
+        }
 
         LinearLayout navegar = new LinearLayout(m);
         Button antes = m.ghost("← Anterior"), depois = m.btn("Próxima →", MainActivity.TEAL);
@@ -142,23 +252,27 @@ final class Leitor {
     private void virar(int d) {
         int nova = pagina + d;
         if (nova < 0) return;
-        if (nova >= paginas.size()) { Toast.makeText(m, "Fim do livro. Parabéns!", Toast.LENGTH_LONG).show(); return; }
+        if (nova >= total()) { Toast.makeText(m, "Fim do livro. Parabéns!", Toast.LENGTH_LONG).show(); return; }
         pagina = nova;
         if (pagina > maiorPagina) { maiorPagina = pagina; m.somarPagina(); }
         mostrarPagina();
     }
 
     private void mostrarPagina() {
-        corpo.setText(paginas.get(pagina));
         barra.setProgress(pagina + 1);
+        String onde = "Página " + (pagina + 1) + " de " + total() + " (" + ((pagina + 1) * 100 / total()) + "%)";
+        if (pdf != null) { desenharFolha(); info.setText(onde); }
+        else {
+        corpo.setText(paginas.get(pagina));
         int palavras = 0;
         for (int i = pagina; i < paginas.size(); i++) palavras += Logica.contarPalavras(paginas.get(i));
         int min = Math.max(1, palavras / Math.max(100, m.prefs.getInt("ppm_medido", 200)));
-        info.setText("Página " + (pagina + 1) + " de " + paginas.size() + " (" + ((pagina + 1) * 100 / paginas.size()) + "%) • faltam ~"
+        info.setText(onde + " • faltam ~"
                 + (min >= 60 ? (min / 60) + " h " + (min % 60) + " min" : min + " min"));
+        }
         List<String[]> todos = m.books();
         for (String[] b : todos) if (b[0].length() > 0 && b[2].equals("Lendo") && b.length > 5) {
-            b[3] = String.valueOf(pagina + 1); b[4] = String.valueOf(paginas.size());
+            b[3] = String.valueOf(pagina + 1); b[4] = String.valueOf(total());
         }
         m.saveBooks(todos);
         ((View) m.content.getParent()).scrollTo(0, 0);
@@ -174,6 +288,7 @@ final class Leitor {
         if (!aberto) return;
         aberto = false;
         m.pausarCronometro();
+        fecharPdf();
     }
 
     void segundoPlano() {

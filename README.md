@@ -1,8 +1,16 @@
-# Dashboard de Leitura 1.1 (Android)
+# Dashboard de Leitura 1.2 (Android)
 
 30 minutos de leitura por dia, em 3 sessões de 10. Java puro, sem dependências. Android 7.0+.
 
-## Novidades
+## Novidades da 1.2
+- PDFs em domínio público do Internet Archive: busca, download com aviso de tamanho e leitura no app.
+  Só aparecem obras publicadas até 1930 ou marcadas como domínio público por quem enviou.
+- "PDF do celular": abre um PDF que já está no aparelho.
+- PDF com zoom, marcador de página e sessão cronometrada, como nos outros livros.
+- Busca do Gutenberg pelo catálogo oficial do site (o serviço usado antes ficava fora do ar).
+- Remover livro da fila, apagando o arquivo salvo.
+
+## Novidades da 1.1
 - Paleta creme (café, terracota, verde-oliva) e ícone novo.
 - Livros de domínio público (Gutenberg) baixados e lidos no app: páginas, marcador, tamanho da letra,
   tempo restante estimado e leitura sem internet depois de baixado.
@@ -13,6 +21,6 @@
 - Correção: a tela Hoje usava `String.repeat`, que não existe em Android antigo.
 
 ## Compilar
-`./build-local.sh` (ver variáveis no início do arquivo). Testes: `test/LogicaTest.java`.
+`./build-local.sh` (ver variáveis no início do arquivo). Testes: `test/run.sh`.
 
 O APK é assinado com `chave.keystore`, que fica fora do repositório. Guarde a cópia do arquivo zip para que as próximas versões instalem por cima.
