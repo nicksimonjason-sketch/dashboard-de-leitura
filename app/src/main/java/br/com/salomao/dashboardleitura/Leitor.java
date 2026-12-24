@@ -4,7 +4,6 @@ import android.app.AlertDialog;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.ColorMatrixColorFilter;
-import android.graphics.Typeface;
 import android.graphics.pdf.PdfRenderer;
 import android.os.ParcelFileDescriptor;
 import android.text.SpannableString;
@@ -216,7 +215,6 @@ final class Leitor {
     private static final String[] TEMAS = {"Creme", "Branco", "Noite"}, ESPACOS = {"Junto", "Médio", "Largo"};
     private int tema() { return Math.max(0, Math.min(2, m.prefs.getInt("leitor_tema", 0))); }
     private int espaco() { return Math.max(0, Math.min(2, m.prefs.getInt("leitor_espaco", 1))); }
-    private boolean serifa() { return m.prefs.getBoolean("leitor_serifa", true); }
 
     private Button leve(String s, String descricao, View.OnClickListener ao) {
         Button b = m.ghost(s);
@@ -240,7 +238,7 @@ final class Leitor {
         relogio = leve("", "Pausar ou continuar o cronômetro", v -> m.toggleTimer());
         relogio.setBackgroundColor(Color.TRANSPARENT);
         topo.addView(relogio, new LinearLayout.LayoutParams(0, -2, 1));
-        topo.addView(leve("Aa", "Aparência da leitura", v -> aparencia()), new LinearLayout.LayoutParams(m.dp(52), -2));
+        topo.addView(leve(pdf != null ? "Aa" : "Aa Letra", "Letra, tamanho e fundo", v -> aparencia()), new LinearLayout.LayoutParams(-2, -2));
         LinearLayout.LayoutParams pm = new LinearLayout.LayoutParams(m.dp(52), -2); pm.leftMargin = m.dp(6);
         topo.addView(leve("☰", "Menu do livro", v -> menu()), pm);
         c.addView(topo);
@@ -298,8 +296,8 @@ final class Leitor {
     }
 
     private void vestirTexto() {
-        corpo.setTextSize(m.prefs.getInt("fonte", 18));
-        corpo.setTypeface(serifa() ? Typeface.SERIF : Typeface.SANS_SERIF);
+        corpo.setTextSize(Fontes.tamanho(m.prefs));
+        corpo.setTypeface(Fontes.letra(m, Fontes.escolhida(m.prefs)));
         corpo.setLineSpacing(0, new float[]{1.2f, 1.4f, 1.65f}[espaco()]);
     }
 
@@ -329,15 +327,79 @@ final class Leitor {
         final LinearLayout c = new LinearLayout(m);
         c.setOrientation(LinearLayout.VERTICAL);
         c.setPadding(m.dp(20), m.dp(12), m.dp(20), m.dp(4));
-        if (pdf != null) linha(c, "Zoom", new String[]{"−", "+"}, -1, i -> mudarZoom(i == 0 ? -0.5f : 0.5f));
-        else {
-            linha(c, "Tamanho da letra", new String[]{"A−", "A+"}, -1, i -> {
-                m.prefs.edit().putInt("fonte", Math.max(14, Math.min(30, m.prefs.getInt("fonte", 18) + (i == 0 ? -2 : 2)))).apply(); vestirTexto(); });
-            linha(c, "Letra", new String[]{"De livro", "Simples"}, serifa() ? 0 : 1, i -> { m.prefs.edit().putBoolean("leitor_serifa", i == 0).apply(); vestirTexto(); });
+        if (pdf != null) {
+            c.addView(m.tv("Em PDF a página é uma imagem: dá para ampliar, mas não trocar a letra. Livros em texto permitem as duas coisas.", 13, MainActivity.MUTED, false));
+            m.addSpace(c, 8);
+            linha(c, "Zoom", new String[]{"−", "+"}, -1, i -> mudarZoom(i == 0 ? -0.5f : 0.5f));
+        } else {
+            letras(c);
             linha(c, "Espaço entre linhas", ESPACOS, espaco(), i -> { m.prefs.edit().putInt("leitor_espaco", i).apply(); vestirTexto(); });
         }
         linha(c, "Fundo", TEMAS, tema(), i -> { m.prefs.edit().putInt("leitor_tema", i).apply(); desenhar(); });
-        new AlertDialog.Builder(m).setTitle("Aparência").setView(c).setPositiveButton("Pronto", null).show();
+        ScrollView rola = new ScrollView(m);
+        rola.addView(c);
+        new AlertDialog.Builder(m).setTitle("Aparência").setView(rola).setPositiveButton("Pronto", null).show();
+    }
+
+    /** Amostra, tamanho e tipo de letra; tudo muda na hora. */
+    private void letras(LinearLayout c) {
+        final TextView amostra = m.tv("Capitu, apesar daqueles olhos que o diabo lhe deu…", 18, MainActivity.INK, false);
+        amostra.setBackground(m.bg(MainActivity.CAMPO, 12));
+        amostra.setPadding(m.dp(12), m.dp(10), m.dp(12), m.dp(10));
+        amostra.setMaxLines(3);
+        c.addView(amostra);
+        m.addSpace(c, 12);
+
+        final TextView rotulo = m.tv("", 14, MainActivity.MUTED, true);
+        c.addView(rotulo);
+        final SeekBar barra = new SeekBar(m);
+        barra.setMax(Fontes.MAIOR - Fontes.MENOR);
+        barra.setContentDescription("Tamanho da letra");
+        final Runnable vestir = () -> {
+            int t = Fontes.tamanho(m.prefs);
+            rotulo.setText("Tamanho da letra: " + t);
+            amostra.setTextSize(t);
+            amostra.setTypeface(Fontes.letra(m, Fontes.escolhida(m.prefs)));
+            if (barra.getProgress() != t - Fontes.MENOR) barra.setProgress(t - Fontes.MENOR);
+            if (corpo != null) vestirTexto();
+        };
+        barra.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int p, boolean daPessoa) {
+                if (daPessoa) { m.prefs.edit().putInt("fonte", Fontes.MENOR + p).apply(); vestir.run(); }
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onStopTrackingTouch(SeekBar s) {}
+        });
+        LinearLayout l = new LinearLayout(m);
+        l.setGravity(Gravity.CENTER_VERTICAL);
+        l.setPadding(0, m.dp(4), 0, m.dp(12));
+        for (final int d : new int[]{-1, 0, 1}) {
+            if (d == 0) { l.addView(barra, new LinearLayout.LayoutParams(0, -2, 1)); continue; }
+            Button b = m.ghost(d < 0 ? "A−" : "A+");
+            b.setContentDescription(d < 0 ? "Diminuir a letra" : "Aumentar a letra");
+            b.setOnClickListener(v -> { m.prefs.edit().putInt("fonte", Math.max(Fontes.MENOR, Math.min(Fontes.MAIOR, Fontes.tamanho(m.prefs) + d))).apply(); vestir.run(); });
+            b.setMinWidth(0); b.setMinimumWidth(0);
+            l.addView(b, new LinearLayout.LayoutParams(m.dp(56), -2));
+        }
+        c.addView(l);
+
+        c.addView(m.tv("Tipo de letra", 14, MainActivity.MUTED, true));
+        final Button[] bs = new Button[Fontes.LISTA.length];
+        LinearLayout par = null;
+        for (int i = 0; i < bs.length; i++) {
+            final int fi = i;
+            bs[i] = m.ghost(Fontes.LISTA[i][1]);
+            bs[i].setTextSize(16);
+            bs[i].setTypeface(Fontes.letra(m, i));
+            bs[i].setOnClickListener(v -> { m.prefs.edit().putString("leitor_fonte", Fontes.LISTA[fi][0]).apply(); marcar(bs, fi); vestir.run(); });
+            if (i % 2 == 0) { par = new LinearLayout(m); par.setPadding(0, m.dp(4), 0, m.dp(2)); c.addView(par); }
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -1, 1);
+            if (i % 2 == 1) p.leftMargin = m.dp(6);
+            par.addView(bs[i], p);
+        }
+        marcar(bs, Fontes.escolhida(m.prefs));
+        m.addSpace(c, 10);
+        vestir.run();
     }
 
     private interface Escolha { void em(int i); }

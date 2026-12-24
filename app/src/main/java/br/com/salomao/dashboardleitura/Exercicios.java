@@ -159,8 +159,8 @@ final class Exercicios {
     private ScrollView rolagem() { return (ScrollView) m.content.getParent(); }
 
     private TextView texto(String t) {
-        TextView v = m.tv(t, m.prefs.getInt("fonte", 18), MainActivity.INK, false);
-        v.setTypeface(android.graphics.Typeface.SERIF);
+        TextView v = m.tv(t, Fontes.tamanho(m.prefs), MainActivity.INK, false);
+        v.setTypeface(Fontes.letra(m, Fontes.escolhida(m.prefs)));
         v.setLineSpacing(0, 1.4f);
         return v;
     }

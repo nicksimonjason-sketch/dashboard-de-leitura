@@ -542,7 +542,7 @@ public class MainActivity extends Activity {
             HttpURLConnection c=(HttpURLConnection)new URL(url.replaceFirst("^http:","https:")).openConnection();
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(15000);c.setReadTimeout(30000);
-            c.setRequestProperty("User-Agent","DashboardDeLeitura/1.5 (Android; uso pessoal)");
+            c.setRequestProperty("User-Agent","DashboardDeLeitura/1.6 (Android; uso pessoal)");
             c.setRequestProperty("Accept","application/json,text/plain,*/*");
             int status=c.getResponseCode();
             if(status==200)return c.getInputStream();

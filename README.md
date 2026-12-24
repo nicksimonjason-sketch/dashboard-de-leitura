@@ -1,6 +1,10 @@
-# Dashboard de Leitura 1.5 (Android)
+# Dashboard de Leitura 1.6 (Android)
 
 30 minutos de leitura por dia, em 3 sessões de 10. Java puro, sem dependências. Android 7.0+.
+
+## Novidades da 1.6
+- Seis tipos de letra nos livros em texto (Literata, Lora, Atkinson Hyperlegible, OpenDyslexic e as duas do celular)
+  e tamanho de 12 a 40, com amostra ao vivo. Fontes sob licença SIL OFL, em `app/src/main/assets/fontes`.
 
 ## Novidades da 1.5
 - Buscas e dicionário tentam de novo sozinhos em falhas passageiras e dizem o motivo certo do erro.
