@@ -1,0 +1,6 @@
+build/
+*.apk
+*.keystore
+previa-cores.png
+local.properties
+.gradle/

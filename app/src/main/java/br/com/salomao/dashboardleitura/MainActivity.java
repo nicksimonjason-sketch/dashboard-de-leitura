@@ -1,0 +1,593 @@
+package br.com.salomao.dashboardleitura;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Vibrator;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.*;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.*;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.*;
+
+public class MainActivity extends Activity {
+    // Paleta creme: café no texto, terracota e verde-oliva como complementares.
+    static final int INK=Color.rgb(59,42,32), PAPER=Color.rgb(247,239,223), CARD=Color.rgb(255,251,242);
+    static final int GOLD=Color.rgb(166,75,42), TEAL=Color.rgb(92,104,62), MUTED=Color.rgb(117,100,83);
+    static final int CREME=Color.rgb(237,224,196), CAMPO=Color.rgb(244,234,212), ERRO=Color.rgb(154,54,40);
+    final Leitor leitor=new Leitor(this);
+    final Exercicios exercicios=new Exercicios(this);
+    boolean avisado=false; int paginasSessao=0;
+    SharedPreferences prefs; Handler ui=new Handler(Looper.getMainLooper());
+    LinearLayout root, content; TextView title, subtitle;
+    String tab="Hoje";
+    // timer
+    boolean timerRunning=false; long timerStart=0, timerBase=0; Runnable timerTick;
+    TextView timerView; Button timerBtn;
+    static final String SAMPLE="Ler bem não é correr sobre as palavras. É enxergar grupos de sentido, manter o ritmo e compreender o que o texto realmente diz. Quando o olhar para de voltar a cada frase, a mente ganha espaço para ligar ideias, perceber intenções e guardar o essencial. Velocidade boa é aquela que continua produzindo compreensão, memória e prazer. Por isso o treino avança pouco a pouco: primeiro clareza, depois constância, e só então mais palavras por minuto.";
+
+    @Override protected void onCreate(Bundle b){
+        super.onCreate(b);
+        prefs=getSharedPreferences("dashboard_leitura",MODE_PRIVATE);
+        seed();
+        carregarCronometro();
+        buildShell();
+        show("Hoje");
+    }
+    void seed(){
+        if(prefs.contains("books")) return;
+        String books="Os Doze Trabalhos de Hércules|Clóvis de Barros Filho e Joel Jota|Lendo|0|320\n"+
+        "A morte e a morte de Quincas Berro D'Água|Jorge Amado|Quero ler|0|0\n"+
+        "Hades — o “menos pior” dos deuses|Pol Gise|Quero ler|0|0\n"+
+        "Setor Um|Colson Whitehead|Quero ler|0|0";
+        prefs.edit().putString("books",books).putString("sessions","").putString("notes","").putInt("ppm",250).apply();
+    }
+    int dp(int v){return Math.round(v*getResources().getDisplayMetrics().density);}
+    GradientDrawable bg(int color,int radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(radius));return d;}
+    TextView tv(String s,int size,int color,boolean bold){
+        TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);
+        if(bold)t.setTypeface(Typeface.DEFAULT_BOLD);t.setLineSpacing(0,1.12f);return t;
+    }
+    Button btn(String s,int color){
+        Button b=new Button(this);b.setText(s);b.setTextColor(CARD);b.setTextSize(15);
+        b.setTypeface(Typeface.DEFAULT_BOLD);b.setBackground(bg(color,14));b.setAllCaps(false);
+        b.setPadding(dp(14),dp(10),dp(14),dp(10));return b;
+    }
+    Button ghost(String s){
+        Button b=new Button(this);b.setText(s);b.setTextColor(INK);b.setTextSize(14);
+        b.setBackground(bg(CREME,14));b.setAllCaps(false);
+        b.setPadding(dp(12),dp(8),dp(12),dp(8));return b;
+    }
+    LinearLayout card(){
+        LinearLayout c=new LinearLayout(this);c.setOrientation(LinearLayout.VERTICAL);
+        c.setBackground(bg(CARD,18));c.setPadding(dp(16),dp(14),dp(16),dp(14));
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.setMargins(0,0,0,dp(12));c.setLayoutParams(p);return c;
+    }
+    EditText input(String hint){
+        EditText e=new EditText(this);e.setHint(hint);e.setTextSize(16);e.setTextColor(INK);
+        e.setBackground(bg(CAMPO,12));e.setHintTextColor(MUTED);e.setPadding(dp(14),dp(12),dp(14),dp(12));
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.setMargins(0,dp(6),0,dp(6));e.setLayoutParams(p);return e;
+    }
+    void addSpace(LinearLayout l,int h){View v=new View(this);v.setLayoutParams(new LinearLayout.LayoutParams(1,dp(h)));l.addView(v);}
+
+    void buildShell(){
+        root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(PAPER);
+        LinearLayout head=new LinearLayout(this);head.setOrientation(LinearLayout.VERTICAL);
+        head.setBackgroundColor(CREME);head.setPadding(dp(20),dp(18),dp(20),dp(14));
+        title=tv("📚 Dashboard de Leitura",24,INK,true);
+        subtitle=tv("30 minutos por dia • 3 sessões de 10",14,MUTED,false);
+        head.addView(title);head.addView(subtitle);root.addView(head);
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);
+        content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(16),dp(16),dp(16),dp(16));
+        scroll.addView(content);
+        root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout nav=new LinearLayout(this);nav.setOrientation(LinearLayout.HORIZONTAL);
+        nav.setBackgroundColor(CARD);nav.setPadding(dp(6),dp(6),dp(6),dp(10));
+        String[] tabs={"Hoje","Livros","Online","Treino","Notas"};
+        String[] icons={"🏠","📖","🌐","⚡","📝"};
+        for(int i=0;i<tabs.length;i++){
+            final String t=tabs[i];
+            Button b=new Button(this);b.setText(icons[i]+"\n"+t);b.setTextSize(12);b.setAllCaps(false);
+            b.setTextColor(INK);b.setBackgroundColor(Color.TRANSPARENT);
+            b.setOnClickListener(v->show(t));
+            nav.addView(b,new LinearLayout.LayoutParams(0,-2,1));
+        }
+        root.addView(nav);
+        setContentView(root);
+    }
+    void show(String t){
+        leitor.sair(); exercicios.parar();
+        tab=t;content.removeAllViews();
+        if(t.equals("Hoje")) screenToday();
+        else if(t.equals("Livros")) screenBooks();
+        else if(t.equals("Online")) screenOnline();
+        else if(t.equals("Treino")) exercicios.tela();
+        else screenNotes();
+        ((View)content.getParent()).scrollTo(0,0);
+    }
+    ProgressBar barra(int max,int valor){
+        ProgressBar pb=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+        pb.setMax(max);pb.setProgress(Math.min(max,valor));
+        pb.setProgressTintList(android.content.res.ColorStateList.valueOf(GOLD));
+        pb.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(MUTED));
+        return pb;
+    }
+    String today(){return new SimpleDateFormat("yyyy-MM-dd",Locale.US).format(new Date());}
+    List<String[]> sessions(){
+        List<String[]> out=new ArrayList<>();String s=prefs.getString("sessions","");
+        if(s.isEmpty())return out;
+        for(String line:s.split("\n")){String[] p=line.split("\\|",-1);if(p.length>=3)out.add(p);}
+        return out;
+    }
+    int minutesOn(String day){int m=0;for(String[] s:sessions())if(s[0].equals(day))m+=parseInt(s[1]);return m;}
+    int parseInt(String s){try{return Integer.parseInt(s.trim());}catch(Exception e){return 0;}}
+    void register(int minutes,int pages,String book){
+        if(minutes<=0)return;
+        String line=today()+"|"+minutes+"|"+pages+"|"+book.replace("|"," ")+"|"+new SimpleDateFormat("HH:mm",Locale.US).format(new Date());
+        String old=prefs.getString("sessions","");
+        prefs.edit().putString("sessions",old.isEmpty()?line:old+"\n"+line).apply();
+        Toast.makeText(this,"Leitura registrada: "+minutes+" min 📚",Toast.LENGTH_LONG).show();
+    }
+    List<String[]> books(){
+        List<String[]> out=new ArrayList<>();
+        for(String line:prefs.getString("books","").split("\n")){String[] p=line.split("\\|",-1);if(p.length>=5)out.add(p);}
+        return out;
+    }
+    void saveBooks(List<String[]> bs){
+        StringBuilder sb=new StringBuilder();
+        for(String[] b:bs){if(sb.length()>0)sb.append("\n");sb.append(android.text.TextUtils.join("|",b));}
+        prefs.edit().putString("books",sb.toString()).apply();
+    }
+    String currentBook(){for(String[] b:books())if(b[2].equals("Lendo"))return b[0];return "Os Doze Trabalhos de Hércules";}
+
+    String bolinhas(int sess){StringBuilder b=new StringBuilder();for(int i=0;i<3;i++)b.append(i<sess?"● ":"○ ");return b.toString();}
+    void screenToday(){
+        int done=minutesOn(today());
+        LinearLayout c=card();
+        c.addView(tv("Meta de hoje",13,GOLD,true));
+        c.addView(tv(done+" de 30 minutos",30,INK,true));
+        c.addView(barra(30,done));
+        int sess=0;for(String[] s:sessions())if(s[0].equals(today()))sess++;
+        c.addView(tv("Sessões de hoje: "+bolinhas(sess)+"  ("+sess+"/3)",16,TEAL,true));
+        c.addView(tv(done>=30?"Meta cumprida. Boa leitura, Salomão! 🎉":"Faltam "+(30-done)+" min. Sem cobrança: registre só quando ler.",14,MUTED,false));
+        content.addView(c);
+
+        for(String[] b:books())if(b[2].equals("Lendo")&&b.length>5){
+            LinearLayout k=card();
+            k.addView(tv("Continuar lendo",13,GOLD,true));
+            k.addView(tv(b[0],18,INK,true));
+            k.addView(tv("Página "+b[3]+" de "+b[4],14,MUTED,false));
+            k.addView(barra(Math.max(1,parseInt(b[4])),parseInt(b[3])));
+            Button abrir=btn("Abrir o livro",TEAL);
+            abrir.setOnClickListener(v->leitor.abrir(b[0],b[5]));
+            k.addView(abrir);content.addView(k);
+        }
+
+        LinearLayout t=card();
+        t.addView(tv("Sessão de 10 minutos",18,INK,true));
+        t.addView(tv("Livro atual: "+currentBook(),14,MUTED,false));
+        timerView=tv(fmt(timerElapsed()),44,INK,true);timerView.setGravity(Gravity.CENTER);t.addView(timerView);
+        timerBtn=btn(timerRunning?"⏸ Pausar":"▶ Começar sessão",TEAL);
+        timerBtn.setOnClickListener(v->toggleTimer());
+        t.addView(timerBtn);addSpace(t,8);
+        Button finish=btn("✓ Concluir e registrar",GOLD);
+        finish.setOnClickListener(v->encerrarSessao("Hoje"));
+        t.addView(finish);
+        atualizarCronometro();
+        t.addView(tv("Ao concluir, o tempo entra no seu histórico. Se leu no papel, use o registro manual abaixo.",13,MUTED,false));
+        content.addView(t);
+
+        LinearLayout m=card();
+        m.addView(tv("Registro manual",18,INK,true));
+        EditText mins=input("Minutos lidos (ex.: 10)");mins.setInputType(InputType.TYPE_CLASS_NUMBER);m.addView(mins);
+        EditText pages=input("Páginas lidas (opcional)");pages.setInputType(InputType.TYPE_CLASS_NUMBER);m.addView(pages);
+        Button save=btn("Registrar leitura",INK);
+        save.setOnClickListener(v->{register(parseInt(mins.getText().toString()),parseInt(pages.getText().toString()),currentBook());show("Hoje");});
+        m.addView(save);content.addView(m);
+
+        LinearLayout semana=card();
+        semana.addView(tv("Últimos 7 dias",18,INK,true));
+        Calendar dia=Calendar.getInstance();dia.add(Calendar.DAY_OF_YEAR,-6);
+        for(int i=0;i<7;i++){
+            int min=minutesOn(new SimpleDateFormat("yyyy-MM-dd",Locale.US).format(dia.getTime()));
+            semana.addView(tv(new SimpleDateFormat("EEE dd/MM",new Locale("pt","BR")).format(dia.getTime())+" — "+min+" min"+(min>=30?" ✓":""),13,INK,false));
+            semana.addView(barra(30,min));
+            dia.add(Calendar.DAY_OF_YEAR,1);
+        }
+        content.addView(semana);
+
+        LinearLayout h=card();
+        h.addView(tv("Histórico recente",18,INK,true));
+        List<String[]> ss=sessions();
+        if(ss.isEmpty())h.addView(tv("Nenhuma leitura registrada ainda neste aparelho.",14,MUTED,false));
+        for(int i=ss.size()-1;i>=Math.max(0,ss.size()-8);i--){
+            String[] s=ss.get(i);
+            h.addView(tv("• "+s[0]+" — "+s[1]+" min"+(parseInt(s[2])>0?", "+s[2]+" págs":"")+" • "+s[3],14,INK,false));
+        }
+        int streak=0;Calendar cal=Calendar.getInstance();
+        if(done==0)cal.add(Calendar.DAY_OF_YEAR,-1);
+        while(true){String d=new SimpleDateFormat("yyyy-MM-dd",Locale.US).format(cal.getTime());
+            if(minutesOn(d)>0){streak++;cal.add(Calendar.DAY_OF_YEAR,-1);}else break;}
+        h.addView(tv("Sequência atual: "+streak+" dia(s) com leitura",14,TEAL,true));
+        content.addView(h);
+        if(timerRunning)startTick();
+    }
+    long timerElapsed(){return timerBase+(timerRunning?System.currentTimeMillis()-timerStart:0);}
+    String fmt(long ms){long s=ms/1000;return String.format(Locale.US,"%02d:%02d",s/60,s%60);}
+    void carregarCronometro(){
+        timerRunning=prefs.getBoolean("t_rodando",false);
+        timerStart=prefs.getLong("t_inicio",0);timerBase=prefs.getLong("t_base",0);
+        avisado=prefs.getBoolean("t_avisado",false);paginasSessao=prefs.getInt("t_paginas",0);
+    }
+    void salvarCronometro(){
+        prefs.edit().putBoolean("t_rodando",timerRunning).putLong("t_inicio",timerStart).putLong("t_base",timerBase)
+            .putBoolean("t_avisado",avisado).putInt("t_paginas",paginasSessao).apply();
+    }
+    void somarPagina(){paginasSessao++;salvarCronometro();}
+    void iniciarCronometro(){
+        if(!timerRunning){timerStart=System.currentTimeMillis();timerRunning=true;salvarCronometro();}
+        startTick();atualizarCronometro();
+    }
+    void pausarCronometro(){
+        if(timerRunning){timerBase=timerElapsed();timerRunning=false;salvarCronometro();}
+        if(timerTick!=null)ui.removeCallbacks(timerTick);
+        atualizarCronometro();
+    }
+    void toggleTimer(){if(timerRunning)pausarCronometro();else iniciarCronometro();}
+    void atualizarCronometro(){
+        if(timerView!=null)timerView.setText(fmt(timerElapsed()));
+        if(timerBtn!=null)timerBtn.setText(timerRunning?"⏸ Pausar":timerElapsed()>0?"▶ Continuar sessão":"▶ Começar sessão");
+        leitor.atualizarRelogio();
+    }
+    void startTick(){
+        if(timerTick!=null)ui.removeCallbacks(timerTick);
+        timerTick=new Runnable(){public void run(){
+            if(!timerRunning)return;
+            if(!avisado&&timerElapsed()>=600000){
+                avisado=true;
+                // para nos 10 minutos: app esquecido aberto não vira horas de leitura
+                timerBase=600000;timerRunning=false;salvarCronometro();
+                Vibrator v=(Vibrator)getSystemService(Context.VIBRATOR_SERVICE);
+                if(v!=null)v.vibrate(400);
+                Toast.makeText(MainActivity.this,"10 minutos! Sessão completa 🎉",Toast.LENGTH_LONG).show();
+                atualizarCronometro();return;
+            }
+            atualizarCronometro();
+            ui.postDelayed(this,500);
+        }};
+        ui.post(timerTick);
+    }
+    void encerrarSessao(String destino){
+        int min=Logica.minutos(timerElapsed());
+        if(min==0){Toast.makeText(this,"Menos de 1 minuto cronometrado: nada foi registrado.",Toast.LENGTH_LONG).show();return;}
+        register(min,paginasSessao,currentBook());
+        timerRunning=false;timerBase=0;avisado=false;paginasSessao=0;salvarCronometro();
+        if(timerTick!=null)ui.removeCallbacks(timerTick);
+        show(destino);
+    }
+    @Override protected void onPause(){super.onPause();leitor.segundoPlano();}
+    @Override protected void onResume(){super.onResume();leitor.voltou();if(timerRunning)startTick();}
+    @Override public void onBackPressed(){
+        if(leitor.aberto)show("Livros");
+        else if(!tab.equals("Hoje"))show("Hoje");
+        else super.onBackPressed();
+    }
+
+    void screenBooks(){
+        content.addView(tv("Sua fila de leitura",22,INK,true));
+        content.addView(tv("Obra protegida entra só pela sua cópia/ebook oficial. Domínio público: busque na aba Online e toque em Ler no app. O livro fica salvo no aparelho.",13,MUTED,false));
+        addSpace(content,8);
+        List<String[]> bs=books();
+        for(int i=0;i<bs.size();i++){
+            final int idx=i;String[] b=bs.get(i);
+            LinearLayout c=card();
+            c.addView(tv(b[0],18,INK,true));
+            c.addView(tv(b[1]+" • "+b[2],14,MUTED,false));
+            int page=parseInt(b[3]),total=parseInt(b[4]);
+            if(total>0){
+                c.addView(barra(total,page));
+                c.addView(tv("Página "+page+" de "+total+" ("+(total>0?page*100/total:0)+"%)",14,TEAL,true));
+            }
+            LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);
+            Button prog=ghost("Atualizar página");
+            prog.setOnClickListener(v->editBook(idx));
+            Button status=ghost(b[2].equals("Lendo")?"Marcar quero ler":"Ler agora");
+            status.setOnClickListener(v->{
+                List<String[]> all=books();
+                for(String[] x:all)if(x[2].equals("Lendo"))x[2]="Quero ler";
+                all.get(idx)[2]=b[2].equals("Lendo")?"Quero ler":"Lendo";
+                saveBooks(all);show("Livros");
+            });
+            row.addView(prog,new LinearLayout.LayoutParams(0,-2,1));
+            row.addView(status,new LinearLayout.LayoutParams(0,-2,1));
+            c.addView(row);
+            if(b.length>5){
+                prog.setVisibility(View.GONE);
+                Button abrir=btn(page>0?"Continuar lendo":"Começar a ler",TEAL);
+                abrir.setOnClickListener(v->leitor.abrir(b[0],b[5]));
+                c.addView(abrir);
+            }
+            content.addView(c);
+        }
+        LinearLayout add=card();
+        add.addView(tv("Adicionar livro",18,INK,true));
+        EditText t=input("Título");add.addView(t);
+        EditText a=input("Autor");add.addView(a);
+        Button save=btn("Adicionar à fila",TEAL);
+        save.setOnClickListener(v->{
+            if(t.getText().toString().trim().isEmpty())return;
+            List<String[]> all=books();
+            all.add(new String[]{t.getText().toString().trim(),a.getText().toString().trim(),"Quero ler","0","0"});
+            saveBooks(all);show("Livros");
+        });
+        add.addView(save);content.addView(add);
+    }
+    void editBook(int idx){
+        List<String[]> bs=books();String[] b=bs.get(idx);
+        LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(20),dp(10),dp(20),0);
+        EditText page=input("Página atual");page.setText(b[3]);page.setInputType(InputType.TYPE_CLASS_NUMBER);box.addView(page);
+        EditText total=input("Total de páginas");total.setText(b[4]);total.setInputType(InputType.TYPE_CLASS_NUMBER);box.addView(total);
+        new AlertDialog.Builder(this).setTitle(b[0]).setView(box)
+            .setPositiveButton("Salvar",(d,w)->{b[3]=page.getText().toString();b[4]=total.getText().toString();saveBooks(bs);show("Livros");})
+            .setNegativeButton("Cancelar",null).show();
+    }
+
+    // ---------- ONLINE (tudo dentro do app, via API) ----------
+    void screenOnline(){
+        content.addView(tv("🌐 Biblioteca online",22,INK,true));
+        content.addView(tv("Funciona com auxílio da internet, dentro do aplicativo: busca, capas, sinopses e texto de domínio público são baixados por API e exibidos aqui — sem abrir navegador.",13,MUTED,false));
+        addSpace(content,8);
+        LinearLayout search=card();
+        search.addView(tv("Buscar livro",18,INK,true));
+        EditText q=input("Título ou autor (ex.: Machado de Assis)");search.addView(q);
+        LinearLayout results=new LinearLayout(this);results.setOrientation(LinearLayout.VERTICAL);
+        Button gut=btn("📜 Domínio público (Gutenberg)",TEAL);
+        gut.setOnClickListener(v->searchGutenberg(q.getText().toString(),results));
+        search.addView(gut);addSpace(search,6);
+        Button ol=btn("🔎 Capas e sinopses (Open Library)",INK);
+        ol.setOnClickListener(v->searchOpenLibrary(q.getText().toString(),results));
+        search.addView(ol);
+        search.addView(results);content.addView(search);
+
+        LinearLayout sug=card();
+        sug.addView(tv("Sugestões para começar",18,INK,true));
+        String[][] sugs={{"Dom Casmurro","Machado de Assis"},{"Memórias Póstumas de Brás Cubas","Machado de Assis"},
+            {"O Cortiço","Aluísio Azevedo"},{"Iracema","José de Alencar"},{"A Moreninha","Joaquim Manuel de Macedo"}};
+        for(String[] s:sugs){
+            Button b=ghost("📖 "+s[0]+" — "+s[1]);
+            LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.setMargins(0,dp(4),0,dp(4));b.setLayoutParams(p);
+            b.setGravity(Gravity.START);
+            b.setOnClickListener(v->{q.setText(s[0]);searchGutenberg(s[0],results);});
+            sug.addView(b);
+        }
+        content.addView(sug);
+
+        LinearLayout dic=card();
+        dic.addView(tv("Dicionário online",18,INK,true));
+        EditText w=input("Palavra para consultar");dic.addView(w);
+        LinearLayout dres=new LinearLayout(this);dres.setOrientation(LinearLayout.VERTICAL);
+        Button db=btn("Consultar significado",GOLD);
+        db.setOnClickListener(v->lookupWord(w.getText().toString().trim(),dres));
+        dic.addView(db);dic.addView(dres);content.addView(dic);
+    }
+    void loading(LinearLayout box,String msg){box.removeAllViews();box.addView(tv(msg,14,MUTED,false));}
+    String httpGet(String url)throws Exception{
+        // segue redirecionamentos à mão: o Gutenberg às vezes aponta para http, que o app não permite
+        for(int volta=0;volta<6;volta++){
+            HttpURLConnection c=(HttpURLConnection)new URL(url.replaceFirst("^http:","https:")).openConnection();
+            c.setInstanceFollowRedirects(false);
+            c.setConnectTimeout(15000);c.setReadTimeout(30000);
+            c.setRequestProperty("User-Agent","DashboardDeLeitura/1.1 (Android; uso pessoal)");
+            c.setRequestProperty("Accept","application/json,text/plain,*/*");
+            try{
+                int status=c.getResponseCode();
+                if(status>=300&&status<400){url=new URL(c.getURL(),c.getHeaderField("Location")).toString();continue;}
+                if(status!=200)throw new IOException("HTTP "+status);
+                try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
+                    byte[] buf=new byte[8192];int n;while((n=in.read(buf))>0)out.write(buf,0,n);
+                    return out.toString("UTF-8");
+                }
+            }finally{c.disconnect();}
+        }
+        throw new IOException("redirecionamentos demais");
+    }
+    Bitmap httpBitmap(String url){
+        try{HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();
+            c.setConnectTimeout(12000);c.setReadTimeout(20000);
+            try(InputStream in=c.getInputStream()){return BitmapFactory.decodeStream(in);}
+            finally{c.disconnect();}
+        }catch(Exception e){return null;}
+    }
+    void searchGutenberg(String query,LinearLayout box){
+        if(query.trim().isEmpty()){Toast.makeText(this,"Digite um título ou autor",Toast.LENGTH_SHORT).show();return;}
+        loading(box,"Buscando no Project Gutenberg…");
+        new Thread(()->{
+            try{
+                String url="https://gutendex.com/books/?languages=pt&search="+URLEncoder.encode(query.trim(),"UTF-8");
+                JSONObject root=new JSONObject(httpGet(url));
+                JSONArray arr=root.getJSONArray("results");
+                ui.post(()->{
+                    box.removeAllViews();
+                    if(arr.length()==0){box.addView(tv("Nada em português por esse termo. Tente o sobrenome do autor.",14,MUTED,false));return;}
+                    box.addView(tv("Domínio público — toque para ler aqui dentro:",14,TEAL,true));
+                    for(int i=0;i<Math.min(10,arr.length());i++){
+                        try{
+                            JSONObject b=arr.getJSONObject(i);
+                            String t=b.optString("title","(sem título)");
+                            String author="";JSONArray au=b.optJSONArray("authors");
+                            if(au!=null&&au.length()>0)author=au.getJSONObject(0).optString("name","");
+                            JSONObject formats=b.optJSONObject("formats");
+                            String textUrl=null,cover=null;
+                            if(formats!=null){
+                                Iterator<String> keys=formats.keys();
+                                while(keys.hasNext()){String k=keys.next();
+                                    if(k.startsWith("text/plain"))textUrl=formats.optString(k);
+                                    if(k.startsWith("image/"))cover=formats.optString(k);}
+                            }
+                            final String ft=t,fa=author,fu=textUrl,fc=cover;
+                            LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);
+                            row.setPadding(0,dp(8),0,dp(8));
+                            ImageView iv=new ImageView(this);iv.setLayoutParams(new LinearLayout.LayoutParams(dp(48),dp(68)));
+                            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);iv.setBackground(bg(CREME,6));
+                            row.addView(iv);
+                            LinearLayout col=new LinearLayout(this);col.setOrientation(LinearLayout.VERTICAL);
+                            col.setPadding(dp(12),0,0,0);
+                            col.addView(tv(ft,16,INK,true));col.addView(tv(fa,13,MUTED,false));
+                            Button read=btn(fu!=null?"📖 Ler no app":"Sem texto disponível",TEAL);
+                            read.setEnabled(fu!=null);
+                            read.setOnClickListener(v->leitor.baixarEAbrir(ft,fa,fu,read));
+                            col.addView(read);
+                            Button add=ghost("＋ Quero ler");
+                            add.setOnClickListener(v->{addBook(ft,fa);Toast.makeText(this,"Adicionado à fila",Toast.LENGTH_SHORT).show();});
+                            col.addView(add);
+                            row.addView(col,new LinearLayout.LayoutParams(0,-2,1));
+                            box.addView(row);
+                            if(fc!=null)new Thread(()->{Bitmap bm=httpBitmap(fc);if(bm!=null)ui.post(()->iv.setImageBitmap(bm));}).start();
+                        }catch(Exception ignored){}
+                    }
+                });
+            }catch(Exception e){
+                ui.post(()->{box.removeAllViews();box.addView(tv("Não consegui buscar agora. Confira a conexão e tente de novo.",14,ERRO,false));});
+            }
+        }).start();
+    }
+    void addBook(String t,String a){
+        List<String[]> bs=books();
+        for(String[] b:bs)if(b[0].equalsIgnoreCase(t))return;
+        bs.add(new String[]{t,a,"Quero ler","0","0"});saveBooks(bs);
+    }
+    void searchOpenLibrary(String query,LinearLayout box){
+        if(query.trim().isEmpty()){Toast.makeText(this,"Digite um título ou autor",Toast.LENGTH_SHORT).show();return;}
+        loading(box,"Buscando capas e sinopses…");
+        new Thread(()->{
+            try{
+                String url="https://openlibrary.org/search.json?limit=10&fields=title,author_name,cover_i,first_publish_year,key&q="
+                    +URLEncoder.encode(query.trim(),"UTF-8");
+                JSONObject root=new JSONObject(httpGet(url));
+                JSONArray docs=root.optJSONArray("docs");
+                ui.post(()->{
+                    box.removeAllViews();
+                    if(docs==null||docs.length()==0){box.addView(tv("Nada encontrado por esse termo.",14,MUTED,false));return;}
+                    box.addView(tv("Resultados (capa e dados dentro do app):",14,TEAL,true));
+                    for(int i=0;i<docs.length();i++){
+                        try{
+                            JSONObject d=docs.getJSONObject(i);
+                            String t=d.optString("title","(sem título)");
+                            String author="";JSONArray au=d.optJSONArray("author_name");
+                            if(au!=null&&au.length()>0)author=au.optString(0);
+                            int year=d.optInt("first_publish_year",0);
+                            int cover=d.optInt("cover_i",0);
+                            String key=d.optString("key","");
+                            final String ft=t,fa=author,fk=key;
+                            LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);
+                            row.setPadding(0,dp(8),0,dp(8));
+                            ImageView iv=new ImageView(this);iv.setLayoutParams(new LinearLayout.LayoutParams(dp(48),dp(68)));
+                            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);iv.setBackground(bg(CREME,6));
+                            row.addView(iv);
+                            LinearLayout col=new LinearLayout(this);col.setOrientation(LinearLayout.VERTICAL);
+                            col.setPadding(dp(12),0,0,0);
+                            col.addView(tv(ft,16,INK,true));
+                            col.addView(tv(fa+(year>0?" • "+year:""),13,MUTED,false));
+                            TextView syn=tv("",13,MUTED,false);col.addView(syn);
+                            Button add=ghost("＋ Quero ler");
+                            add.setOnClickListener(v->{addBook(ft,fa);Toast.makeText(this,"Adicionado à fila",Toast.LENGTH_SHORT).show();});
+                            col.addView(add);
+                            row.addView(col,new LinearLayout.LayoutParams(0,-2,1));
+                            box.addView(row);
+                            if(cover>0)new Thread(()->{Bitmap bm=httpBitmap("https://covers.openlibrary.org/b/id/"+cover+"-M.jpg");
+                                if(bm!=null)ui.post(()->iv.setImageBitmap(bm));}).start();
+                            if(!fk.isEmpty())new Thread(()->{
+                                try{JSONObject w=new JSONObject(httpGet("https://openlibrary.org"+fk+".json"));
+                                    Object desc=w.opt("description");String s="";
+                                    if(desc instanceof String)s=(String)desc;
+                                    else if(desc instanceof JSONObject)s=((JSONObject)desc).optString("value","");
+                                    if(s.length()>320)s=s.substring(0,320)+"…";
+                                    final String fs=s;if(!fs.isEmpty())ui.post(()->syn.setText(fs));
+                                }catch(Exception ignored){}
+                            }).start();
+                        }catch(Exception ignored){}
+                    }
+                });
+            }catch(Exception e){
+                ui.post(()->{box.removeAllViews();box.addView(tv("Não consegui buscar agora. Confira a conexão e tente de novo.",14,ERRO,false));});
+            }
+        }).start();
+    }
+    void lookupWord(String word,LinearLayout box){
+        if(word.isEmpty())return;
+        loading(box,"Consultando…");
+        new Thread(()->{
+            String result=null;
+            try{
+                String json=httpGet("https://api.dictionaryapi.dev/api/v2/entries/pt/"+URLEncoder.encode(word,"UTF-8"));
+                JSONArray arr=new JSONArray(json);
+                StringBuilder sb=new StringBuilder();
+                JSONObject first=arr.getJSONObject(0);
+                JSONArray meanings=first.optJSONArray("meanings");
+                if(meanings!=null)for(int i=0;i<meanings.length();i++){
+                    JSONObject m=meanings.getJSONObject(i);
+                    sb.append("• ").append(m.optString("partOfSpeech","")).append(": ");
+                    JSONArray defs=m.optJSONArray("definitions");
+                    if(defs!=null&&defs.length()>0)sb.append(defs.getJSONObject(0).optString("definition",""));
+                    sb.append("\n");
+                }
+                result=sb.toString().trim();
+            }catch(Exception ignored){}
+            if(result==null||result.isEmpty()){
+                try{
+                    JSONObject w=new JSONObject(httpGet("https://pt.wikipedia.org/api/rest_v1/page/summary/"+URLEncoder.encode(word,"UTF-8")));
+                    result=w.optString("extract","");
+                }catch(Exception ignored){}
+            }
+            final String fr=result;
+            ui.post(()->{box.removeAllViews();
+                box.addView(tv(fr==null||fr.isEmpty()?"Não achei essa palavra agora. Confira a grafia ou a conexão.":fr,15,INK,false));});
+        }).start();
+    }
+
+    void screenNotes(){
+        content.addView(tv("📝 Anotações",22,INK,true));
+        content.addView(tv("Ideias, frases e o que ficou da leitura. Fica salvo neste aparelho.",13,MUTED,false));
+        addSpace(content,8);
+        LinearLayout add=card();
+        EditText note=input("Escreva uma anotação…");note.setMinLines(3);note.setGravity(Gravity.TOP);add.addView(note);
+        Button save=btn("Salvar anotação",TEAL);
+        save.setOnClickListener(v->{
+            String s=note.getText().toString().trim();if(s.isEmpty())return;
+            String line=new SimpleDateFormat("dd/MM/yyyy HH:mm",Locale.US).format(new Date())+" — "+s.replace("\n"," ");
+            String old=prefs.getString("notes","");
+            prefs.edit().putString("notes",old.isEmpty()?line:line+"\n"+old).apply();
+            show("Notas");
+        });
+        add.addView(save);content.addView(add);
+        String notes=prefs.getString("notes","");
+        if(notes.isEmpty())content.addView(tv("Nenhuma anotação ainda.",14,MUTED,false));
+        else for(String line:notes.split("\n")){
+            LinearLayout c=card();c.addView(tv(line,15,INK,false));content.addView(c);
+        }
+        LinearLayout about=card();
+        about.addView(tv("Sobre este app",16,INK,true));
+        about.addView(tv("Mesmos objetivos do Dashboard de Leitura: 30 min/dia em 3 sessões de 10, livro atual e registro só quando você conta. A internet entra como auxílio — domínio público, capas, sinopses e dicionário por API, tudo dentro do aplicativo, sem abrir navegador. Obra protegida: só a sua cópia ou ebook oficial.",13,MUTED,false));
+        content.addView(about);
+    }
+    @Override protected void onDestroy(){super.onDestroy();ui.removeCallbacksAndMessages(null);}
+}

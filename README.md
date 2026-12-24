@@ -1,1 +1,18 @@
-# dashboard-de-leitura
+# Dashboard de Leitura 1.1 (Android)
+
+30 minutos de leitura por dia, em 3 sessões de 10. Java puro, sem dependências. Android 7.0+.
+
+## Novidades
+- Paleta creme (café, terracota, verde-oliva) e ícone novo.
+- Livros de domínio público (Gutenberg) baixados e lidos no app: páginas, marcador, tamanho da letra,
+  tempo restante estimado e leitura sem internet depois de baixado.
+- Sessão cronometrada no próprio leitor; o cronômetro é salvo e não se perde se o app fechar.
+- Menos de 1 minuto cronometrado não registra nada.
+- Gráfico dos últimos 7 dias.
+- Treino: teste de velocidade com 3 perguntas, ritmo no texto do livro atual, Schulte com recorde.
+- Correção: a tela Hoje usava `String.repeat`, que não existe em Android antigo.
+
+## Compilar
+`./build-local.sh` (ver variáveis no início do arquivo). Testes: `test/LogicaTest.java`.
+
+O APK é assinado com `chave.keystore`, que fica fora do repositório. Guarde a cópia do arquivo zip para que as próximas versões instalem por cima.
