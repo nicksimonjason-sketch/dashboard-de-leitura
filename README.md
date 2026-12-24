@@ -1,6 +1,13 @@
-# Dashboard de Leitura 1.3 (Android)
+# Dashboard de Leitura 1.4 (Android)
 
 30 minutos de leitura por dia, em 3 sessões de 10. Java puro, sem dependências. Android 7.0+.
+
+## Novidades da 1.4
+- Leitor em tela cheia: deslizar vira a página; fundo creme, branco ou noite; letra e espaço ajustáveis.
+- Índice de capítulos, busca no livro, páginas marcadas, barra para saltar e "voltar para a página".
+- Ao completar 10 minutos, dá para registrar e seguir lendo.
+- Treino do dia com 4 exercícios: velocidade, guia visual no livro, complete o trecho e Schulte. Ritmo é extra.
+- Livros e Hoje mais enxutos: a ação principal em destaque, o resto em menus.
 
 ## Novidades da 1.3
 - Lembrete diário no horário escolhido, só se a meta do dia não foi cumprida.

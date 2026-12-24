@@ -17,6 +17,7 @@ import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.widget.*;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -37,12 +38,11 @@ public class MainActivity extends Activity {
     final Exercicios exercicios=new Exercicios(this);
     boolean avisado=false; int paginasSessao=0;
     SharedPreferences prefs; Handler ui=new Handler(Looper.getMainLooper());
-    LinearLayout root, content; TextView title, subtitle;
+    LinearLayout root, content, head, nav; TextView title, subtitle; final Map<String,Button> abas=new HashMap<>();
     String tab="Hoje";
     // timer
     boolean timerRunning=false; long timerStart=0, timerBase=0; Runnable timerTick;
     TextView timerView; Button timerBtn;
-    static final String SAMPLE="Ler bem não é correr sobre as palavras. É enxergar grupos de sentido, manter o ritmo e compreender o que o texto realmente diz. Quando o olhar para de voltar a cada frase, a mente ganha espaço para ligar ideias, perceber intenções e guardar o essencial. Velocidade boa é aquela que continua produzindo compreensão, memória e prazer. Por isso o treino avança pouco a pouco: primeiro clareza, depois constância, e só então mais palavras por minuto.";
 
     @Override protected void onCreate(Bundle b){
         super.onCreate(b);
@@ -91,9 +91,9 @@ public class MainActivity extends Activity {
 
     void buildShell(){
         root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(PAPER);
-        LinearLayout head=new LinearLayout(this);head.setOrientation(LinearLayout.VERTICAL);
-        head.setBackgroundColor(CREME);head.setPadding(dp(20),dp(18),dp(20),dp(14));
-        title=tv("📚 Dashboard de Leitura",24,INK,true);
+        head=new LinearLayout(this);head.setOrientation(LinearLayout.VERTICAL);
+        head.setBackgroundColor(CREME);head.setPadding(dp(20),dp(12),dp(20),dp(10));
+        title=tv("📚 Dashboard de Leitura",20,INK,true);
         subtitle=tv("30 minutos por dia • 3 sessões de 10",14,MUTED,false);
         head.addView(title);head.addView(subtitle);root.addView(head);
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);
@@ -101,7 +101,7 @@ public class MainActivity extends Activity {
         content.setPadding(dp(16),dp(16),dp(16),dp(16));
         scroll.addView(content);
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        LinearLayout nav=new LinearLayout(this);nav.setOrientation(LinearLayout.HORIZONTAL);
+        nav=new LinearLayout(this);nav.setOrientation(LinearLayout.HORIZONTAL);
         nav.setBackgroundColor(CARD);nav.setPadding(dp(6),dp(6),dp(6),dp(10));
         String[] tabs={"Hoje","Livros","Online","Treino","Notas"};
         String[] icons={"🏠","📖","🌐","⚡","📝"};
@@ -109,7 +109,7 @@ public class MainActivity extends Activity {
             final String t=tabs[i];
             Button b=new Button(this);b.setText(icons[i]+"\n"+t);b.setTextSize(12);b.setAllCaps(false);
             b.setTextColor(INK);b.setBackgroundColor(Color.TRANSPARENT);
-            b.setOnClickListener(v->show(t));
+            b.setOnClickListener(v->show(t));abas.put(t,b);b.setMinWidth(0);b.setMinimumWidth(0);
             nav.addView(b,new LinearLayout.LayoutParams(0,-2,1));
         }
         root.addView(nav);
@@ -118,12 +118,37 @@ public class MainActivity extends Activity {
     void show(String t){
         leitor.sair(); exercicios.parar();
         tab=t;content.removeAllViews();
+        for(Map.Entry<String,Button> a:abas.entrySet()){
+            boolean aqui=a.getKey().equals(t);
+            a.getValue().setBackground(bg(aqui?CREME:Color.TRANSPARENT,14));
+            a.getValue().setTypeface(aqui?Typeface.DEFAULT_BOLD:Typeface.DEFAULT);
+            a.getValue().setTextColor(aqui?GOLD:MUTED);a.getValue().setSelected(aqui);
+        }
         if(t.equals("Hoje")) screenToday();
         else if(t.equals("Livros")) screenBooks();
         else if(t.equals("Online")) screenOnline();
         else if(t.equals("Treino")) exercicios.tela();
         else screenNotes();
         ((View)content.getParent()).scrollTo(0,0);
+    }
+    /** No leitor, some o cabeçalho e o menu, e as barras do celular acompanham o fundo. */
+    void modoLeitura(boolean ligado,int fundo,boolean noite){
+        head.setVisibility(ligado?View.GONE:View.VISIBLE);nav.setVisibility(ligado?View.GONE:View.VISIBLE);
+        root.setBackgroundColor(fundo);
+        getWindow().setStatusBarColor(ligado?fundo:CREME);
+        root.setSystemUiVisibility(noite?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+    }
+    void telaAcesa(boolean sim){
+        if(sim)getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+    /** Botão que mostra ou esconde o que vem abaixo dele. */
+    LinearLayout dobra(LinearLayout pai,String nome){
+        LinearLayout dentro=new LinearLayout(this);dentro.setOrientation(LinearLayout.VERTICAL);dentro.setVisibility(View.GONE);
+        Button b=ghost("＋ "+nome);
+        b.setOnClickListener(v->{boolean abrir=dentro.getVisibility()!=View.VISIBLE;dentro.setVisibility(abrir?View.VISIBLE:View.GONE);b.setText((abrir?"－ ":"＋ ")+nome);});
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.setMargins(0,dp(4),0,dp(8));
+        pai.addView(b,p);pai.addView(dentro);return dentro;
     }
     ProgressBar barra(int max,int valor){
         ProgressBar pb=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
@@ -162,16 +187,6 @@ public class MainActivity extends Activity {
 
     String bolinhas(int sess){StringBuilder b=new StringBuilder();for(int i=0;i<3;i++)b.append(i<sess?"● ":"○ ");return b.toString();}
     void screenToday(){
-        int done=minutesOn(today());
-        LinearLayout c=card();
-        c.addView(tv("Meta de hoje",13,GOLD,true));
-        c.addView(tv(done+" de 30 minutos",30,INK,true));
-        c.addView(barra(30,done));
-        int sess=0;for(String[] s:sessions())if(s[0].equals(today()))sess++;
-        c.addView(tv("Sessões de hoje: "+bolinhas(sess)+"  ("+sess+"/3)",16,TEAL,true));
-        c.addView(tv(done>=30?"Meta cumprida. Boa leitura, Salomão! 🎉":"Faltam "+(30-done)+" min. Sem cobrança: registre só quando ler.",14,MUTED,false));
-        content.addView(c);
-
         for(String[] b:books())if(b[2].equals("Lendo")&&b.length>5){
             LinearLayout k=card();
             k.addView(tv("Continuar lendo",13,GOLD,true));
@@ -182,9 +197,18 @@ public class MainActivity extends Activity {
             abrir.setOnClickListener(v->leitor.abrir(b[0],b[5]));
             k.addView(abrir);content.addView(k);
         }
+        int done=minutesOn(today());
+        LinearLayout c=card();
+        c.addView(tv("Meta de hoje",13,GOLD,true));
+        c.addView(tv(done+" de 30 minutos",30,INK,true));
+        c.addView(barra(30,done));
+        int sess=0;for(String[] s:sessions())if(s[0].equals(today()))sess++;
+        c.addView(tv("Sessões de hoje: "+bolinhas(sess)+"  ("+sess+"/3)",16,TEAL,true));
+        c.addView(tv(done>=30?"Meta cumprida. Boa leitura, Salomão! 🎉":"Faltam "+(30-done)+" min. Sem cobrança: registre só quando ler.",14,MUTED,false));
+        content.addView(c);
 
         LinearLayout t=card();
-        t.addView(tv("Sessão de 10 minutos",18,INK,true));
+        t.addView(tv("Cronômetro para livro de papel",18,INK,true));
         t.addView(tv("Livro atual: "+currentBook(),14,MUTED,false));
         timerView=tv(fmt(timerElapsed()),44,INK,true);timerView.setGravity(Gravity.CENTER);t.addView(timerView);
         timerBtn=btn(timerRunning?"⏸ Pausar":"▶ Começar sessão",TEAL);
@@ -194,16 +218,14 @@ public class MainActivity extends Activity {
         finish.setOnClickListener(v->encerrarSessao("Hoje"));
         t.addView(finish);
         atualizarCronometro();
-        t.addView(tv("Ao concluir, o tempo entra no seu histórico. Se leu no papel, use o registro manual abaixo.",13,MUTED,false));
-        content.addView(t);
-
-        LinearLayout m=card();
-        m.addView(tv("Registro manual",18,INK,true));
+        t.addView(tv("Dentro do leitor o tempo já conta sozinho.",13,MUTED,false));
+        addSpace(t,6);
+        LinearLayout m=dobra(t,"Já li: registrar sem cronômetro");
         EditText mins=input("Minutos lidos (ex.: 10)");mins.setInputType(InputType.TYPE_CLASS_NUMBER);m.addView(mins);
         EditText pages=input("Páginas lidas (opcional)");pages.setInputType(InputType.TYPE_CLASS_NUMBER);m.addView(pages);
         Button save=btn("Registrar leitura",INK);
         save.setOnClickListener(v->{register(parseInt(mins.getText().toString()),parseInt(pages.getText().toString()),currentBook());show("Hoje");});
-        m.addView(save);content.addView(m);
+        m.addView(save);content.addView(t);
 
         cartaoLembrete();
         LinearLayout semana=card();
@@ -297,8 +319,10 @@ public class MainActivity extends Activity {
                 timerBase=600000;timerRunning=false;salvarCronometro();
                 Vibrator v=(Vibrator)getSystemService(Context.VIBRATOR_SERVICE);
                 if(v!=null)v.vibrate(400);
-                Toast.makeText(MainActivity.this,"10 minutos! Sessão completa 🎉",Toast.LENGTH_LONG).show();
-                atualizarCronometro();return;
+                atualizarCronometro();
+                if(leitor.aberto)leitor.sessaoCompleta();
+                else Toast.makeText(MainActivity.this,"10 minutos! Sessão completa 🎉",Toast.LENGTH_LONG).show();
+                return;
             }
             atualizarCronometro();
             ui.postDelayed(this,500);
@@ -308,76 +332,84 @@ public class MainActivity extends Activity {
     void encerrarSessao(String destino){
         int min=Logica.minutos(timerElapsed());
         if(min==0){Toast.makeText(this,"Menos de 1 minuto cronometrado: nada foi registrado.",Toast.LENGTH_LONG).show();return;}
-        register(min,paginasSessao,currentBook());
+        registrarSessao();
+        show(destino);
+    }
+    void registrarSessao(){
+        register(Logica.minutos(timerElapsed()),paginasSessao,currentBook());
         timerRunning=false;timerBase=0;avisado=false;paginasSessao=0;salvarCronometro();
         if(timerTick!=null)ui.removeCallbacks(timerTick);
-        show(destino);
     }
     @Override protected void onPause(){super.onPause();leitor.segundoPlano();}
     @Override protected void onResume(){super.onResume();leitor.voltou();if(timerRunning)startTick();}
     @Override public void onBackPressed(){
         if(leitor.aberto)show("Livros");
+        else if(tab.equals("Treino")&&exercicios.dentro)show("Treino");
         else if(!tab.equals("Hoje"))show("Hoje");
         else super.onBackPressed();
     }
 
     void screenBooks(){
-        content.addView(tv("Sua fila de leitura",22,INK,true));
-        content.addView(tv("Obra protegida entra só pela sua cópia/ebook oficial. Domínio público: busque na aba Online e toque em Ler no app. O livro fica salvo no aparelho.",13,MUTED,false));
+        content.addView(tv("Seus livros",22,INK,true));
         addSpace(content,8);
-        LinearLayout meu=card();
-        meu.addView(tv("PDF do celular",18,INK,true));
-        meu.addView(tv("Abra um PDF que você já tem ou baixou de outro site. O app guarda uma cópia e o marcador.",13,MUTED,false));
-        botaoPdf=btn("Escolher PDF",TEAL);
-        botaoPdf.setOnClickListener(v->escolherPdf(null,null));
-        meu.addView(botaoPdf);content.addView(meu);
         List<String[]> bs=books();
-        for(int i=0;i<bs.size();i++){
-            final int idx=i;String[] b=bs.get(i);
+        List<Integer> ordem=new ArrayList<>();
+        for(int i=0;i<bs.size();i++)if(bs.get(i)[2].equals("Lendo"))ordem.add(i);
+        for(int i=0;i<bs.size();i++)if(!bs.get(i)[2].equals("Lendo"))ordem.add(i);
+        if(ordem.isEmpty())content.addView(tv("Nenhum livro ainda. Busque um na aba Online ou adicione abaixo.",14,MUTED,false));
+        for(int idx:ordem){
+            String[] b=bs.get(idx);boolean lendo=b[2].equals("Lendo"),noApp=b.length>5;
             LinearLayout c=card();
+            c.addView(tv(lendo?"Lendo agora":noApp?"Salvo no app":"Quero ler",13,lendo?GOLD:MUTED,true));
             c.addView(tv(b[0],18,INK,true));
-            c.addView(tv(b[1]+" • "+b[2],14,MUTED,false));
+            c.addView(tv(b[1],14,MUTED,false));
             int page=parseInt(b[3]),total=parseInt(b[4]);
-            if(total>0){
+            if(total>0&&(page>0||lendo)){
                 c.addView(barra(total,page));
-                c.addView(tv("Página "+page+" de "+total+" ("+(total>0?page*100/total:0)+"%)",14,TEAL,true));
+                c.addView(tv("Página "+page+" de "+total+" ("+page*100/total+"%)",14,TEAL,true));
             }
-            LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);
-            Button prog=ghost("Atualizar página");
-            prog.setOnClickListener(v->editBook(idx));
-            Button status=ghost(b[2].equals("Lendo")?"Marcar quero ler":"Ler agora");
-            status.setOnClickListener(v->{
-                List<String[]> all=books();
-                for(String[] x:all)if(x[2].equals("Lendo"))x[2]="Quero ler";
-                all.get(idx)[2]=b[2].equals("Lendo")?"Quero ler":"Lendo";
-                saveBooks(all);show("Livros");
+            addSpace(c,6);
+            LinearLayout row=new LinearLayout(this);
+            Button principal=btn(noApp?(page>0?"Continuar lendo":"Começar a ler"):lendo?"Atualizar página":"Ler agora",TEAL);
+            principal.setOnClickListener(v->{if(noApp)leitor.abrir(b[0],b[5]);else if(lendo)editBook(idx);else mudarStatus(idx,true);});
+            row.addView(principal,new LinearLayout.LayoutParams(0,-2,1));
+            Button mais=ghost("⋯");mais.setContentDescription("Mais opções de "+b[0]);
+            mais.setOnClickListener(v->{
+                List<String> nomes=new ArrayList<>();List<Runnable> acoes=new ArrayList<>();
+                if(!noApp){nomes.add("Atualizar página");acoes.add(()->editBook(idx));}
+                nomes.add(lendo?"Mover para “Quero ler”":"Marcar como lendo agora");acoes.add(()->mudarStatus(idx,!lendo));
+                nomes.add("Remover livro");acoes.add(()->removerLivro(idx));
+                new AlertDialog.Builder(this).setTitle(b[0]).setItems(nomes.toArray(new String[0]),(d,i)->acoes.get(i).run()).show();
             });
-            row.addView(prog,new LinearLayout.LayoutParams(0,-2,1));
-            row.addView(status,new LinearLayout.LayoutParams(0,-2,1));
-            c.addView(row);
-            if(b.length>5){
-                prog.setVisibility(View.GONE);
-                Button abrir=btn(page>0?"Continuar lendo":"Começar a ler",TEAL);
-                abrir.setOnClickListener(v->leitor.abrir(b[0],b[5]));
-                c.addView(abrir);
-            }
-            Button tirar=ghost("Remover livro");
-            tirar.setOnClickListener(v->removerLivro(idx));
-            addSpace(c,6);c.addView(tirar);
-            content.addView(c);
+            LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(dp(56),-2);p.leftMargin=dp(8);
+            row.addView(mais,p);c.addView(row);content.addView(c);
         }
         LinearLayout add=card();
-        add.addView(tv("Adicionar livro",18,INK,true));
-        EditText t=input("Título");add.addView(t);
-        EditText a=input("Autor");add.addView(a);
+        add.addView(tv("Adicionar",18,INK,true));
+        add.addView(tv("Domínio público fica na aba Online. Aqui entram seus PDFs e livros de papel.",13,MUTED,false));
+        addSpace(add,8);
+        botaoPdf=btn("Abrir um PDF do celular",TEAL);
+        botaoPdf.setOnClickListener(v->escolherPdf(null,null));
+        add.addView(botaoPdf);addSpace(add,4);
+        LinearLayout papel=dobra(add,"Livro de papel");
+        EditText t=input("Título");papel.addView(t);
+        EditText a=input("Autor");papel.addView(a);
         Button save=btn("Adicionar à fila",TEAL);
         save.setOnClickListener(v->{
             if(t.getText().toString().trim().isEmpty())return;
             List<String[]> all=books();
-            all.add(new String[]{t.getText().toString().trim(),a.getText().toString().trim(),"Quero ler","0","0"});
+            all.add(new String[]{limpo(t),limpo(a),"Quero ler","0","0"});
             saveBooks(all);show("Livros");
         });
-        add.addView(save);content.addView(add);
+        papel.addView(save);content.addView(add);
+    }
+    /** "|" separa os campos da fila, então não pode entrar no título. */
+    String limpo(EditText e){return e.getText().toString().replace("|"," ").replace("\n"," ").trim();}
+    void mudarStatus(int idx,boolean lendo){
+        List<String[]> all=books();
+        if(lendo)for(String[] x:all)if(x[2].equals("Lendo"))x[2]="Quero ler";
+        all.get(idx)[2]=lendo?"Lendo":"Quero ler";
+        saveBooks(all);show("Livros");
     }
     void pedirArquivo(android.content.Intent i,int codigo){
         try{startActivityForResult(i.addCategory(android.content.Intent.CATEGORY_OPENABLE),codigo);}
@@ -506,7 +538,7 @@ public class MainActivity extends Activity {
             HttpURLConnection c=(HttpURLConnection)new URL(url.replaceFirst("^http:","https:")).openConnection();
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(15000);c.setReadTimeout(30000);
-            c.setRequestProperty("User-Agent","DashboardDeLeitura/1.3 (Android; uso pessoal)");
+            c.setRequestProperty("User-Agent","DashboardDeLeitura/1.4 (Android; uso pessoal)");
             c.setRequestProperty("Accept","application/json,text/plain,*/*");
             int status=c.getResponseCode();
             if(status==200)return c.getInputStream();
@@ -699,7 +731,7 @@ public class MainActivity extends Activity {
     }
     void screenNotes(){
         content.addView(tv("📝 Anotações",22,INK,true));
-        content.addView(tv("Ideias, frases e o que ficou da leitura, separadas por livro. No leitor, use “Anotar nesta página”.",13,MUTED,false));
+        content.addView(tv("Ideias, frases e o que ficou da leitura, separadas por livro. No leitor, toque em ☰ e “Anotar nesta página”.",13,MUTED,false));
         addSpace(content,8);
         LinearLayout add=card();
         List<String> opcoes=new ArrayList<>();

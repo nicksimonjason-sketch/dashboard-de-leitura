@@ -3,8 +3,12 @@ package br.com.salomao.dashboardleitura;
 import android.app.AlertDialog;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.ColorMatrixColorFilter;
+import android.graphics.Typeface;
 import android.graphics.pdf.PdfRenderer;
 import android.os.ParcelFileDescriptor;
+import android.text.SpannableString;
+import android.text.style.BackgroundColorSpan;
 import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -19,12 +23,16 @@ final class Leitor {
     static final int POR_PAGINA = 1200;
     private final MainActivity m;
     private List<String> paginas;
-    private String titulo;
+    private String titulo, arquivo;
+    /** Página de onde a pessoa saltou, para poder voltar; -1 = nenhuma. */
+    private int antesDoSalto = -1;
+    private String destaque = "";
+    private SeekBar trilho;
+    private HorizontalScrollView lado;
     private int pagina, maiorPagina;
     boolean aberto;
     private boolean pausadoPeloSistema;
     private TextView corpo, info;
-    private ProgressBar barra;
     private Button relogio;
     private PdfRenderer pdf;
     private ImageView folha;
@@ -152,7 +160,7 @@ final class Leitor {
                 try { pdf = new PdfRenderer(d); } catch (IOException | RuntimeException e) { d.close(); throw new IOException(e); }
             } else paginas = Logica.paginar(ler(arquivo(m, nome)), POR_PAGINA);
         } catch (IOException e) { Toast.makeText(m, "Arquivo do livro não encontrado.", Toast.LENGTH_LONG).show(); return; }
-        this.titulo = titulo;
+        this.titulo = titulo; arquivo = nome; antesDoSalto = -1; destaque = "";
         List<String[]> todos = m.books();
         pagina = 0;
         for (String[] b : todos) {
@@ -174,7 +182,7 @@ final class Leitor {
         if (folha != null) folha.setImageDrawable(null);
         if (desenho != null) { desenho.recycle(); desenho = null; }
         if (pdf != null) { pdf.close(); pdf = null; }
-        folha = null;
+        folha = null; lado = null;
     }
 
     private void mudarZoom(float d) {
@@ -196,77 +204,251 @@ final class Leitor {
             if (desenho != null) desenho.recycle();
             desenho = novo;
             folha.setLayoutParams(new FrameLayout.LayoutParams(largura, altura));
+            folha.setColorFilter(tema() == 2 ? new ColorMatrixColorFilter(new float[]{-.82f,0,0,0,235, 0,-.85f,0,0,225, 0,0,-.88f,0,210, 0,0,0,1,0}) : null);
         } catch (RuntimeException | OutOfMemoryError e) {
             Toast.makeText(m, "Não consegui mostrar esta página.", Toast.LENGTH_SHORT).show();
         }
     }
 
+    /* ---------- aparência ---------- */
+    private static final int[] FUNDO = {MainActivity.PAPER, 0xFFFFFFFF, 0xFF1D1814}, TINTA = {MainActivity.INK, 0xFF1F1F1F, 0xFFE6D9C3},
+        APAGADA = {MainActivity.MUTED, 0xFF666666, 0xFFA99A85}, BOTAO = {MainActivity.CREME, 0xFFEFEFEF, 0xFF3A312A};
+    private static final String[] TEMAS = {"Creme", "Branco", "Noite"}, ESPACOS = {"Junto", "Médio", "Largo"};
+    private int tema() { return Math.max(0, Math.min(2, m.prefs.getInt("leitor_tema", 0))); }
+    private int espaco() { return Math.max(0, Math.min(2, m.prefs.getInt("leitor_espaco", 1))); }
+    private boolean serifa() { return m.prefs.getBoolean("leitor_serifa", true); }
+
+    private Button leve(String s, String descricao, View.OnClickListener ao) {
+        Button b = m.ghost(s);
+        b.setTextColor(TINTA[tema()]); b.setBackground(m.bg(BOTAO[tema()], 14));
+        b.setMinWidth(0); b.setMinimumWidth(0);
+        if (descricao != null) b.setContentDescription(descricao);
+        b.setOnClickListener(ao);
+        return b;
+    }
+
     private void desenhar() {
+        final int t = tema();
+        m.modoLeitura(true, FUNDO[t], t == 2);
         LinearLayout c = m.content;
         c.removeAllViews();
-        c.addView(m.tv(titulo, 20, MainActivity.INK, true));
-        info = m.tv("", 13, MainActivity.MUTED, false);
-        c.addView(info);
-        barra = m.barra(total(), 0);
-        c.addView(barra);
+        corpo = null;
 
-        LinearLayout ferramentas = new LinearLayout(m);
-        Button menor = m.ghost(pdf != null ? "Zoom −" : "A−"), maior = m.ghost(pdf != null ? "Zoom +" : "A+");
-        relogio = m.ghost("");
-        menor.setOnClickListener(v -> { if (pdf != null) mudarZoom(-0.5f); else fonte(-2); });
-        maior.setOnClickListener(v -> { if (pdf != null) mudarZoom(0.5f); else fonte(2); });
-        relogio.setOnClickListener(v -> m.toggleTimer());
-        ferramentas.addView(menor, new LinearLayout.LayoutParams(0, -2, 1));
-        ferramentas.addView(relogio, new LinearLayout.LayoutParams(0, -2, 2));
-        ferramentas.addView(maior, new LinearLayout.LayoutParams(0, -2, 1));
-        c.addView(ferramentas);
-        m.addSpace(c, 8);
+        LinearLayout topo = new LinearLayout(m);
+        topo.setGravity(Gravity.CENTER_VERTICAL);
+        topo.addView(leve("‹ Sair", "Sair do livro", v -> m.show("Livros")), new LinearLayout.LayoutParams(-2, -2));
+        relogio = leve("", "Pausar ou continuar o cronômetro", v -> m.toggleTimer());
+        relogio.setBackgroundColor(Color.TRANSPARENT);
+        topo.addView(relogio, new LinearLayout.LayoutParams(0, -2, 1));
+        topo.addView(leve("Aa", "Aparência da leitura", v -> aparencia()), new LinearLayout.LayoutParams(m.dp(52), -2));
+        LinearLayout.LayoutParams pm = new LinearLayout.LayoutParams(m.dp(52), -2); pm.leftMargin = m.dp(6);
+        topo.addView(leve("☰", "Menu do livro", v -> menu()), pm);
+        c.addView(topo);
+        TextView nome = m.tv(titulo, 13, APAGADA[t], false);
+        nome.setSingleLine(true); nome.setEllipsize(android.text.TextUtils.TruncateAt.END); nome.setGravity(Gravity.CENTER);
+        nome.setPadding(0, m.dp(6), 0, m.dp(10));
+        c.addView(nome);
 
         if (pdf != null) {
-            HorizontalScrollView lado = new HorizontalScrollView(m);
+            lado = new HorizontalScrollView(m);
             folha = new ImageView(m);
             folha.setScaleType(ImageView.ScaleType.FIT_XY);
+            folha.setContentDescription("Página do livro");
             lado.addView(folha);
+            ouvirGestos(lado, null);
             c.addView(lado);
-            m.addSpace(c, 8);
         } else {
-        LinearLayout cartao = m.card();
-        corpo = m.tv("", m.prefs.getInt("fonte", 18), MainActivity.INK, false);
-        corpo.setLineSpacing(0, 1.35f);
-        corpo.setTextIsSelectable(true);
-        // toque simples = significado; segurar continua selecionando o texto
-        final TextView alvo = corpo;
-        final GestureDetector toque = new GestureDetector(m, new GestureDetector.SimpleOnGestureListener() {
+            corpo = m.tv("", 18, TINTA[t], false);
+            corpo.setPadding(m.dp(6), 0, m.dp(6), 0);
+            corpo.setTextIsSelectable(true);
+            vestirTexto();
+            ouvirGestos(corpo, corpo);
+            c.addView(corpo);
+        }
+        m.addSpace(c, 14);
+
+        LinearLayout navegar = new LinearLayout(m);
+        Button depois = m.btn("Próxima ›", MainActivity.TEAL);
+        depois.setOnClickListener(v -> virar(1));
+        navegar.addView(leve("‹ Anterior", null, v -> virar(-1)), new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout.LayoutParams pd = new LinearLayout.LayoutParams(0, -2, 2); pd.leftMargin = m.dp(8);
+        navegar.addView(depois, pd);
+        c.addView(navegar);
+        trilho = new SeekBar(m);
+        trilho.setMax(Math.max(1, total() - 1));
+        trilho.setPadding(m.dp(16), m.dp(14), m.dp(16), m.dp(6));
+        trilho.setContentDescription("Posição no livro");
+        trilho.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int p, boolean daPessoa) { if (daPessoa) info.setText("Ir para a página " + (p + 1)); }
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onStopTrackingTouch(SeekBar s) { ir(s.getProgress()); }
+        });
+        c.addView(trilho);
+        info = m.tv("", 13, APAGADA[t], false);
+        info.setGravity(Gravity.CENTER);
+        c.addView(info);
+        m.addSpace(c, 12);
+        c.addView(leve("✓ Encerrar e registrar sessão", null, v -> m.encerrarSessao("Livros")));
+        if (!m.prefs.getBoolean("leitor_dica", false)) {
+            m.addSpace(c, 8);
+            c.addView(m.tv(pdf != null ? "Deslize o dedo para os lados para virar a página. Em Aa ficam o zoom e o modo noite."
+                : "Deslize o dedo para os lados para virar a página. Toque numa palavra para ver o significado (usa internet).", 13, APAGADA[t], false));
+        }
+        mostrarPagina();
+    }
+
+    private void vestirTexto() {
+        corpo.setTextSize(m.prefs.getInt("fonte", 18));
+        corpo.setTypeface(serifa() ? Typeface.SERIF : Typeface.SANS_SERIF);
+        corpo.setLineSpacing(0, new float[]{1.2f, 1.4f, 1.65f}[espaco()]);
+    }
+
+    /** Deslizar vira a página; no texto, toque simples mostra o significado. Segurar continua selecionando. */
+    private void ouvirGestos(View v, final TextView texto) {
+        final GestureDetector g = new GestureDetector(m, new GestureDetector.SimpleOnGestureListener() {
             @Override public boolean onSingleTapConfirmed(MotionEvent e) {
-                if (alvo.hasSelection()) return false;
-                String p = Logica.palavraEm(alvo.getText().toString(), alvo.getOffsetForPosition(e.getX(), e.getY()));
+                if (texto == null || texto.hasSelection()) return false;
+                String p = Logica.palavraEm(texto.getText().toString(), texto.getOffsetForPosition(e.getX(), e.getY()));
                 if (p != null) significado(p);
                 return false;
             }
+            @Override public boolean onFling(MotionEvent a, MotionEvent b, float vx, float vy) {
+                if (a == null || b == null || (texto != null ? texto.hasSelection() : zoom > 1f)) return false;
+                float dx = b.getRawX() - a.getRawX(), dy = b.getRawY() - a.getRawY();
+                if (Math.abs(dx) < m.dp(60) || Math.abs(dx) < Math.abs(dy) * 1.5f) return false;
+                m.prefs.edit().putBoolean("leitor_dica", true).apply();
+                final int d = dx < 0 ? 1 : -1;
+                m.ui.post(() -> { if (aberto) virar(d); });
+                return true;
+            }
         });
-        corpo.setOnTouchListener((v, e) -> { toque.onTouchEvent(e); return false; });
-        cartao.addView(corpo);
-        c.addView(cartao);
-        c.addView(m.tv("Toque numa palavra para ver o significado (usa internet).", 12, MainActivity.MUTED, false));
-        m.addSpace(c, 8);
-        }
+        v.setOnTouchListener((x, e) -> { g.onTouchEvent(e); return false; });
+    }
 
-        LinearLayout navegar = new LinearLayout(m);
-        Button antes = m.ghost("← Anterior"), depois = m.btn("Próxima →", MainActivity.TEAL);
-        antes.setOnClickListener(v -> virar(-1));
-        depois.setOnClickListener(v -> virar(1));
-        navegar.addView(antes, new LinearLayout.LayoutParams(0, -2, 1));
-        navegar.addView(depois, new LinearLayout.LayoutParams(0, -2, 1));
-        c.addView(navegar);
-        m.addSpace(c, 8);
-        Button anotar = m.ghost("📝 Anotar nesta página");
-        anotar.setOnClickListener(v -> anotar(""));
-        c.addView(anotar);
-        m.addSpace(c, 8);
-        Button fim = m.btn("✓ Encerrar e registrar sessão", MainActivity.GOLD);
-        fim.setOnClickListener(v -> m.encerrarSessao("Livros"));
-        c.addView(fim);
+    private void aparencia() {
+        final LinearLayout c = new LinearLayout(m);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setPadding(m.dp(20), m.dp(12), m.dp(20), m.dp(4));
+        if (pdf != null) linha(c, "Zoom", new String[]{"−", "+"}, -1, i -> mudarZoom(i == 0 ? -0.5f : 0.5f));
+        else {
+            linha(c, "Tamanho da letra", new String[]{"A−", "A+"}, -1, i -> {
+                m.prefs.edit().putInt("fonte", Math.max(14, Math.min(30, m.prefs.getInt("fonte", 18) + (i == 0 ? -2 : 2)))).apply(); vestirTexto(); });
+            linha(c, "Letra", new String[]{"De livro", "Simples"}, serifa() ? 0 : 1, i -> { m.prefs.edit().putBoolean("leitor_serifa", i == 0).apply(); vestirTexto(); });
+            linha(c, "Espaço entre linhas", ESPACOS, espaco(), i -> { m.prefs.edit().putInt("leitor_espaco", i).apply(); vestirTexto(); });
+        }
+        linha(c, "Fundo", TEMAS, tema(), i -> { m.prefs.edit().putInt("leitor_tema", i).apply(); desenhar(); });
+        new AlertDialog.Builder(m).setTitle("Aparência").setView(c).setPositiveButton("Pronto", null).show();
+    }
+
+    private interface Escolha { void em(int i); }
+
+    /** Linha de botões; marcado = -1 quando não há opção escolhida. */
+    private void linha(LinearLayout pai, String rotulo, String[] nomes, int marcado, Escolha ao) {
+        pai.addView(m.tv(rotulo, 14, MainActivity.MUTED, true));
+        LinearLayout l = new LinearLayout(m);
+        l.setPadding(0, m.dp(4), 0, m.dp(12));
+        final Button[] bs = new Button[nomes.length];
+        for (int i = 0; i < nomes.length; i++) {
+            final int fi = i;
+            bs[i] = m.ghost(nomes[i]);
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
+            if (i > 0) p.leftMargin = m.dp(6);
+            l.addView(bs[i], p);
+            bs[i].setOnClickListener(v -> { ao.em(fi); if (marcado >= 0) marcar(bs, fi); });
+        }
+        if (marcado >= 0) marcar(bs, marcado);
+        pai.addView(l);
+    }
+    private void marcar(Button[] bs, int n) {
+        for (int i = 0; i < bs.length; i++) {
+            bs[i].setBackground(m.bg(i == n ? MainActivity.TEAL : MainActivity.CREME, 14));
+            bs[i].setTextColor(i == n ? MainActivity.CARD : MainActivity.INK);
+        }
+    }
+
+    /* ---------- menu do livro ---------- */
+    private void menu() {
+        final List<String> nomes = new ArrayList<>();
+        final List<Runnable> acoes = new ArrayList<>();
+        if (antesDoSalto >= 0) { final int volta = antesDoSalto; nomes.add("↩ Voltar para a página " + (volta + 1)); acoes.add(() -> ir(volta)); }
+        final boolean marcada = marcadas().contains(pagina);
+        nomes.add("📝 Anotar nesta página"); acoes.add(() -> anotar(""));
+        nomes.add(marcada ? "🔖 Desmarcar esta página" : "🔖 Marcar esta página"); acoes.add(() -> alternarMarca());
+        if (!marcadas().isEmpty()) { nomes.add("Páginas marcadas (" + marcadas().size() + ")"); acoes.add(() -> {
+            List<Treino.Marco> l = new ArrayList<>();
+            for (int p : marcadas()) l.add(new Treino.Marco(p, pdf != null ? "" : inicio(p)));
+            escolher("Páginas marcadas", l);
+        }); }
+        if (pdf == null) {
+            nomes.add("Índice de capítulos"); acoes.add(() -> {
+                List<Treino.Marco> l = Treino.capitulos(paginas);
+                if (l.isEmpty()) Toast.makeText(m, "Não encontrei capítulos neste texto.", Toast.LENGTH_LONG).show();
+                else escolher("Capítulos", l);
+            });
+            nomes.add("Buscar no livro"); acoes.add(this::perguntarBusca);
+        }
+        nomes.add("Ir para a página…"); acoes.add(this::perguntarPagina);
+        new AlertDialog.Builder(m).setTitle(titulo).setItems(nomes.toArray(new String[0]), (d, i) -> acoes.get(i).run()).show();
+    }
+    private String inicio(int p) {
+        String t = paginas.get(p).replace("\n", " ");
+        return t.length() > 60 ? t.substring(0, 60) + "…" : t;
+    }
+    private void escolher(String nome, final List<Treino.Marco> l) {
+        String[] itens = new String[l.size()];
+        int atual = 0;
+        for (int i = 0; i < itens.length; i++) {
+            Treino.Marco x = l.get(i);
+            itens[i] = "p. " + (x.pagina + 1) + (x.texto.isEmpty() ? "" : "  " + x.texto);
+            if (x.pagina <= pagina) atual = i;
+        }
+        AlertDialog d = new AlertDialog.Builder(m).setTitle(nome).setItems(itens, (x, i) -> ir(l.get(i).pagina)).setNegativeButton("Fechar", null).create();
+        d.show();
+        d.getListView().setSelection(Math.max(0, atual - 1));
+    }
+    private void perguntarBusca() {
+        final EditText q = m.input("Palavra ou frase");
+        q.setSingleLine(true);
+        new AlertDialog.Builder(m).setTitle("Buscar no livro").setView(q).setNegativeButton("Cancelar", null)
+            .setPositiveButton("Buscar", (d, w) -> {
+                String t = q.getText().toString().trim();
+                List<Treino.Marco> l = Treino.buscar(paginas, t, 100);
+                if (l.isEmpty()) { Toast.makeText(m, "Nada encontrado. Livros antigos usam outra grafia (ex.: “elle”).", Toast.LENGTH_LONG).show(); return; }
+                destaque = t;
+                escolher(l.size() == 100 ? "Primeiras 100 páginas" : l.size() == 1 ? "1 página" : l.size() + " páginas", l);
+            }).show();
+    }
+    private void perguntarPagina() {
+        final EditText q = m.input("De 1 a " + total());
+        q.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        new AlertDialog.Builder(m).setTitle("Ir para a página").setView(q).setNegativeButton("Cancelar", null)
+            .setPositiveButton("Ir", (d, w) -> { int p = m.parseInt(q.getText().toString()); if (p > 0) ir(Math.min(total(), p) - 1); }).show();
+    }
+
+    /** Páginas marcadas deste livro; a preferência guarda uma linha "arquivo|página" para cada. */
+    private TreeSet<Integer> marcadas() {
+        TreeSet<Integer> s = new TreeSet<>();
+        for (String l : m.prefs.getString("marcadores", "").split("\n"))
+            if (l.startsWith(arquivo + "|")) { int p = m.parseInt(l.substring(arquivo.length() + 1)); if (p < total()) s.add(p); }
+        return s;
+    }
+    private void alternarMarca() {
+        String linha = arquivo + "|" + pagina;
+        List<String> l = new ArrayList<>(Arrays.asList(m.prefs.getString("marcadores", "").split("\n")));
+        l.remove("");
+        boolean tirou = l.remove(linha);
+        if (!tirou) l.add(linha);
+        m.prefs.edit().putString("marcadores", android.text.TextUtils.join("\n", l)).apply();
+        Toast.makeText(m, tirou ? "Marca retirada" : "Página marcada", Toast.LENGTH_SHORT).show();
         mostrarPagina();
+    }
+
+    /** Completou 10 minutos no meio da leitura: registra e segue, sem sair da página. */
+    void sessaoCompleta() {
+        new AlertDialog.Builder(m).setTitle("10 minutos de leitura 🎉").setMessage("Quer registrar esta sessão e continuar lendo?")
+            .setPositiveButton("Continuar lendo", (d, w) -> { m.registrarSessao(); m.iniciarCronometro(); })
+            .setNegativeButton("Encerrar", (d, w) -> m.encerrarSessao("Livros"))
+            .setCancelable(false).show();
     }
 
     private void significado(String palavra) {
@@ -294,12 +476,6 @@ final class Leitor {
             }).setNegativeButton("Cancelar", null).show();
     }
 
-    private void fonte(int d) {
-        int f = Math.max(14, Math.min(28, m.prefs.getInt("fonte", 18) + d));
-        m.prefs.edit().putInt("fonte", f).apply();
-        corpo.setTextSize(f);
-    }
-
     private void virar(int d) {
         int nova = pagina + d;
         if (nova < 0) return;
@@ -309,20 +485,31 @@ final class Leitor {
         mostrarPagina();
     }
 
+    /** Salto: não conta como página lida e permite voltar. */
+    private void ir(int p) {
+        if (p != pagina) { antesDoSalto = pagina; pagina = p; maiorPagina = Math.max(maiorPagina, p); }
+        mostrarPagina();
+    }
+
     private void mostrarPagina() {
-        barra.setProgress(pagina + 1);
-        String onde = "Página " + (pagina + 1) + " de " + total() + " (" + ((pagina + 1) * 100 / total()) + "%)";
-        if (pdf != null) { desenharFolha(); info.setText(onde); }
+        trilho.setProgress(pagina);
+        String onde = (marcadas().contains(pagina) ? "🔖 " : "") + "Página " + (pagina + 1) + " de " + total() + " (" + ((pagina + 1) * 100 / total()) + "%)";
+        if (pdf != null) { desenharFolha(); lado.scrollTo(0, 0); }
         else {
-        corpo.setText(paginas.get(pagina));
-        int palavras = 0;
-        for (int i = pagina; i < paginas.size(); i++) palavras += Logica.contarPalavras(paginas.get(i));
-        int min = Math.max(1, palavras / Math.max(100, m.prefs.getInt("ppm_medido", 200)));
-        info.setText(onde + " • faltam ~"
-                + (min >= 60 ? (min / 60) + " h " + (min % 60) + " min" : min + " min"));
+            String texto = paginas.get(pagina);
+            SpannableString s = new SpannableString(texto);
+            String onde2 = Treino.simples(texto), alvo = Treino.simples(destaque);
+            for (int k = alvo.isEmpty() ? -1 : onde2.indexOf(alvo); k >= 0; k = onde2.indexOf(alvo, k + alvo.length()))
+                s.setSpan(new BackgroundColorSpan(tema() == 2 ? 0xFF7A4A1E : 0xFFF3CF8E), k, k + alvo.length(), 0);
+            corpo.setText(s);
+            int palavras = 0;
+            for (int i = pagina; i < paginas.size(); i++) palavras += Logica.contarPalavras(paginas.get(i));
+            int min = Math.max(1, palavras / Math.max(100, m.prefs.getInt("ppm_medido", 200)));
+            onde += " • faltam ~" + (min >= 60 ? (min / 60) + " h " + (min % 60) + " min" : min + " min");
         }
+        info.setText(onde);
         List<String[]> todos = m.books();
-        for (String[] b : todos) if (b[0].length() > 0 && b[2].equals("Lendo") && b.length > 5) {
+        for (String[] b : todos) if (b.length > 5 && b[5].equals(arquivo)) {
             b[3] = String.valueOf(pagina + 1); b[4] = String.valueOf(total());
         }
         m.saveBooks(todos);
@@ -331,13 +518,17 @@ final class Leitor {
     }
 
     void atualizarRelogio() {
-        if (aberto && relogio != null) relogio.setText((m.timerRunning ? "⏸ " : "▶ ") + m.fmt(m.timerElapsed()));
+        if (!aberto || relogio == null) return;
+        relogio.setText((m.timerRunning ? "⏸ " : "▶ ") + m.fmt(m.timerElapsed()));
+        m.telaAcesa(m.timerRunning);
     }
 
     /** Saiu do leitor: o tempo para de contar, mas fica guardado. */
     void sair() {
         if (!aberto) return;
         aberto = false;
+        m.modoLeitura(false, MainActivity.PAPER, false);
+        m.telaAcesa(false);
         m.pausarCronometro();
         fecharPdf();
     }
